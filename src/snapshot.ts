@@ -16,10 +16,12 @@ export type Availability = {
   limit?: number, evidence?: string
 }
 export type Row = {
-  id: string, title: string, rank: number, count?: number,
+  id: string, title: string, rank: number, count?: number, durationMs?: number,
   artists?: Artist[], evidence?: Evidence[], availability?: Availability[], delta?: number,
   tiedRank?: number, supplemental?: boolean, artworkUrl?: string, artworkFallbacks?: string[]
 }
+export type ArtistSource = { source: string, label: string, url: string, issue: string, family: string }
+export type ArtistTop = { sources: ArtistSource[], rows: Row[] }
 export type Chart = { title: string, kind: 'composite' | 'official' | 'artists', rows: Row[], count?: number, issue?: string, officialUrl?: string }
 export type Snapshot = {
   week: string
@@ -27,6 +29,7 @@ export type Snapshot = {
   artworkRevision?: number
   charts: Record<string, Chart>
   artistSongs: Record<string, Row[]>
+  artistTop?: Record<string, ArtistTop>
   sourceIssues: Record<string, { issue: string, complete: boolean, url: string }>
 }
 
@@ -38,12 +41,14 @@ function calendarDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
 }
 
-function rows(value: unknown, issues: Record<string, unknown>): value is Row[] {
+export function rankedRows(value: unknown, issues: Record<string, unknown>, offset = 0): value is Row[] {
   const ids = new Set<string>()
   return Array.isArray(value) && value.every((row, index) => {
-    if (!record(row) || row.rank !== index + 1 || typeof row.id !== 'string' ||
+    if (!record(row) || row.rank !== offset + index + 1 || typeof row.id !== 'string' ||
         !row.id || ids.has(row.id) || typeof row.title !== 'string' || !row.title ||
-        (row.supplemental !== undefined && typeof row.supplemental !== 'boolean')) return false
+        (row.supplemental !== undefined && typeof row.supplemental !== 'boolean') ||
+        (row.durationMs !== undefined && (typeof row.durationMs !== 'number' ||
+          !Number.isSafeInteger(row.durationMs) || row.durationMs < 1))) return false
     ids.add(row.id)
     if (row.tiedRank !== undefined && (typeof row.tiedRank !== 'number' || !Number.isSafeInteger(row.tiedRank) ||
         row.tiedRank < 1 || row.tiedRank > row.rank)) return false
@@ -70,7 +75,7 @@ export function acceptableRelease(value: unknown): value is Snapshot {
        issue.url.startsWith('https://')))) return false
   return chartKeys.every(key => {
     const chart = charts[key]
-    if (!record(chart) || typeof chart.title !== 'string' || !rows(chart.rows, sourceIssues)) {
+    if (!record(chart) || typeof chart.title !== 'string' || !rankedRows(chart.rows, sourceIssues)) {
       return false
     }
     if (key === billboardChartKey) {
@@ -89,7 +94,7 @@ export function acceptableRelease(value: unknown): value is Snapshot {
     if (key === 'artists') {
       return chart.kind === 'artists' && chart.rows.every(row => {
         const songs = artistSongs[row.id]
-        return rows(songs, sourceIssues) && songs.length > 0 && row.count === songs.length
+        return rankedRows(songs, sourceIssues) && songs.length > 0 && row.count === songs.length
       })
     }
     return chart.kind === 'composite' && chart.rows.every(row => Boolean(row.evidence?.length))

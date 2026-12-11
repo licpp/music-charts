@@ -45,7 +45,7 @@ def select_issues(snapshots, cutoff):
     return dict(sorted(chosen.items()))
 
 
-def group_recordings(charts, reviews, artists=None):
+def group_recordings(charts, reviews, artists=None, *, minimum_strength=1):
     """Cluster exact identifiers first, then use compatible recording metadata."""
     artists = artists if artists is not None else ArtistIndex(charts, reviews)
     by_provider = defaultdict(list)
@@ -88,7 +88,7 @@ def group_recordings(charts, reviews, artists=None):
     records = {}
     collisions = []
     for (title, credits), clusters in sorted(buckets.items()):
-        for strength in (3, 2, 1):
+        for strength in range(4, minimum_strength - 1, -1):
             clusters = merge_compatible(clusters, strength, artists)
         if len(clusters) > 1:
             collisions.append({'title': title, 'artists': credits,

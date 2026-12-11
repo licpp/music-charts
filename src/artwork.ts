@@ -48,6 +48,14 @@ function thumbnail(url: string): string {
   if (url.startsWith('https://y.gtimg.cn/')) {
     return url.replace(/(T00[12]R)\d+x\d+(?=M000)/, (_match, prefix: string) => prefix + '150x150')
   }
+  if (/^https:\/\/is[1-5]-ssl\.mzstatic\.com\//.test(url)) {
+    return url.replace(/\/(\d+)x(\d+)(bb\.(?:jpg|png|webp))$/, (original, width, height, suffix) => {
+      const largest = Math.max(Number(width), Number(height))
+      if (largest <= 160) return original
+      return '/' + Math.max(1, Math.round(Number(width) * 160 / largest)) + 'x' +
+        Math.max(1, Math.round(Number(height) * 160 / largest)) + suffix
+    })
+  }
   if (url.startsWith('https://imgessl.kugou.com/')) {
     return url.replace(/\/stdmusic\/\d+\//, '/stdmusic/150/')
   }

@@ -181,9 +181,8 @@ def compatibility(left, right, artists):
     left_key, left_sights = left
     right_key, right_sights = right
     same_provider = left_key.split(':', 1)[0] == right_key.split(':', 1)[0]
-    if same_provider and {chart['source'] for chart, _ in left_sights} & {chart['source'] for chart, _ in right_sights}:
-        return 0
-    strength = 3
+    same_chart = bool({chart['source'] for chart, _ in left_sights} & {chart['source'] for chart, _ in right_sights})
+    strength = 4
     for chart, row in left_sights:
         for other_chart, other in right_sights:
             if artists.key(chart, row) != artists.key(other_chart, other) or variants(row) != variants(other):
@@ -198,9 +197,14 @@ def compatibility(left, right, artists):
             same_release = (row.get('release') == other.get('release') and
                             re.fullmatch(r'(?!0000)\d{4}-\d{2}-\d{2}', row.get('release') or ''))
             exact_timing = measured and abs(duration - other_duration) <= 1
+            matching_media = False
             if same_provider:
-                if (not matching_provider_credits((chart, row), (other_chart, other), artists.reviews)
-                        or not same_release or not exact_timing):
+                if not matching_provider_credits((chart, row), (other_chart, other), artists.reviews) or not exact_timing:
                     return 0
-            strength = min(strength, 3 if same_release and exact_timing else 2 if measured else 1)
+                matching_media = (left_key.startswith('qq:') and bool(row.get('mediaSignature'))
+                                  and row['mediaSignature'] == other.get('mediaSignature'))
+                if not matching_media and (same_chart or not same_release):
+                    return 0
+            # Match same-provider audio aliases before considering weaker cross-platform neighbors.
+            strength = min(strength, 4 if matching_media else 3 if same_release and exact_timing else 2 if measured else 1)
     return strength

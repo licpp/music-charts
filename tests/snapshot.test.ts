@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Sdk } from '@bilimusic/plugin-sdk'
 import { artworkCandidates, artworkPermissions, safeArtworkUrl } from '../src/artwork'
 import { downloadLatest } from '../src/feed'
+import { pagedFeed } from '../src/paged-feed'
 import { decodeCache, encodeCache } from '../src/cache'
 import { acceptableRelease, billboardChartKey, chartKeys, type Chart, type Evidence, type Snapshot } from '../src/snapshot'
 
@@ -235,5 +236,74 @@ describe('artwork transport', () => {
     expect(artworkPermissions.filter(rule => rule.origin.includes('charts-static.billboard.com'))).toEqual([
       { origin: 'https://charts-static.billboard.com', pathPrefix: '/img/', methods: ['GET'] },
     ])
+  })
+})
+
+describe('paged feed', () => {
+  function fixture() {
+    const snapshot = release()
+    const files = new Map<string, unknown>()
+    const { artistSongs: _artistSongs, ...metadata } = snapshot
+    const charts = Object.fromEntries(Object.entries(snapshot.charts).map(([key, chart]) => {
+      const rows = key === 'artists' ? chart.rows : []
+      const pages = []
+      for (let offset = rows.length; offset < chart.rows.length; offset += 40) {
+        const file = (files.size + 1).toString(16).padStart(64, '0') + '.json'
+        files.set('pages/' + file, { week: snapshot.week, key, offset, rows: chart.rows.slice(offset, offset + 40) })
+        pages.push(file)
+      }
+      return [key, { ...chart, count: chart.rows.length, pages, rows }]
+    }))
+    const index = { ...metadata, version: 2, charts, artistTop: { featured: {}, groups: {} } }
+    files.set('latest-v2.json', index)
+    return { index, files }
+  }
+
+  function client(files: Map<string, unknown>, disk = new Map<string, unknown>()) {
+    const requests: string[] = []
+    const sdk = {
+      http: { async request({ url }: { url: string }) {
+        const path = new URL(url).pathname.replace('/music-charts/data/', '')
+        requests.push(path)
+        return files.has(path) ? { status: 200, data: files.get(path) } : { status: 404 }
+      } },
+      storage: {
+        async get(keys: string[]) { return keys.filter(key => disk.has(key)).map(key => ({ key, value: disk.get(key) })) },
+        async commit({ set, delete: remove }: { set: Record<string, unknown>, delete?: string[] }) {
+          for (const key of remove ?? []) disk.delete(key)
+          for (const [key, value] of Object.entries(set)) disk.set(key, value)
+        },
+      },
+    } as unknown as Sdk
+    return { feed: pagedFeed(sdk), disk, requests }
+  }
+
+  it('loads the default artist rows from the index and downloads only the requested chart page', async () => {
+    const { files, index } = fixture()
+    const { feed, requests } = client(files)
+    const issue = (await feed.current())!
+    expect(await feed.chartPage(issue, 'artists', 0)).toEqual(index.charts.artists.rows)
+    expect(requests).toEqual(['latest-v2.json'])
+    const pending = feed.chartPage(issue, billboardChartKey, 40)
+    expect(feed.chartPage(issue, billboardChartKey, 40)).toBe(pending)
+    expect((await pending).map(row => row.rank)).toEqual(Array.from({ length: 40 }, (_, i) => i + 41))
+    expect(requests).toEqual(['latest-v2.json', 'pages/' + index.charts[billboardChartKey].pages[1]])
+  })
+
+  it('uses the prior index and browsed pages offline, isolates bad pages, and retries a failed part', async () => {
+    const { files, index } = fixture()
+    const online = client(files)
+    const issue = (await online.feed.current())!
+    await online.feed.chartPage(issue, 'mandarin', 0)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const offline = client(new Map(), online.disk)
+    const prior = (await offline.feed.current())!
+    expect(await offline.feed.chartPage(prior, 'mandarin', 0)).toHaveLength(1)
+    const file = 'pages/' + index.charts.english.pages[0]
+    const correct = files.get(file)
+    files.set(file, { ...(correct as object), week: '2026-12-05' })
+    await expect(online.feed.chartPage(issue, 'english', 0)).rejects.toThrow('Invalid chart page')
+    files.set(file, correct)
+    expect(await online.feed.chartPage(issue, 'english', 0)).toHaveLength(1)
   })
 })

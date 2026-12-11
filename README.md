@@ -16,7 +16,7 @@ pnpm test
 pnpm build
 ```
 
-`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.1.1.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`。预览文件、原始取样和导出的数据分片均保留在忽略目录。
+`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.1.2.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`。预览文件、原始取样和导出的数据分片均保留在忽略目录。
 
 ## 采集与核对
 
@@ -64,13 +64,23 @@ mkdir -p .local
 - 华语覆盖确认以中文演唱的录音，粤语在独立分类保留。语种来自录音证据。发行市场、艺人国籍和曲名字符只提供核对线索。
 - ACG 采用明确的动画、游戏和虚拟歌手榜证据。原创采用平台对原创音乐人或原创作品的资格说明。分类确认后，综合热歌榜的实际名次也可作为独立热度证据。
 - 综合榜把来源排名换算为随名次递减的分数。同一数据家族每首歌只计最高一次，积分、独立榜源数和最佳原榜名次相同的录音并列。已确认分类且只出现在其他类型榜单的歌曲排在有本类榜源支持的歌曲之后，详情标明证据。曲库已收录但未上榜、确认受限、原因待核实及榜源不可用分别显示。缺失记录不参与计分。
-- 歌手榜按得分最高的三首歌曲加权，合作署名均分该录音积分。歌手歌曲页显示本期综合榜候选池里该歌手全部已收录的录音，名次基于同一批数据。
+- 歌手榜按得分最高的三首歌曲加权，合作署名均分该录音积分。歌手榜反映本期采样榜单热度，区域榜高位也能贡献积分。艺人详情独立融合已核实的 QQ、网易云和 Apple Music 艺人热门歌曲。同一家族只计最高一次，未观测到的名次视为未知，Apple 地区周榜仅补充来源证据。艺人详情统一显示「热门歌曲」，每首保留来源名次。
 - Billboard 的名次和可用的上周名次取自 Hot 100，独立于综合榜和歌手榜的计分。
 
 ## 数据与发布
 
 生成快照需要有 100 条名次完整的 Hot 100 榜单记录。`scripts.generate --release` 还要求全部分类都有内容、每个综合榜至少有两个独立榜源，并已有本期身份、分类和跨源顺序核对记录。2026-12-12 期的本地发布审查、来源样本和留出检验局限详见 [真实数据验证](VALIDATION.md)。
 
-通过审核后，`scripts.export_feed` 按内容摘要生成小于 512 KiB 的不可变数据分片，最后写 `latest.json`。先上传分片，再更新个人站点的索引。客户端验证榜期、各榜行数和每位歌手的歌曲数齐全后才切换整期数据。设备缓存以榜单歌曲的引用保存重复的歌手记录，新一期加载失败时，继续使用已取得的完整一期。
+通过审核后，`scripts.export_feed` 同时生成旧版 `latest.json` 和按需读取的 `latest-v2.json`。新版索引附首屏歌手，其他榜按页读取，艺人目录和热歌各自分片。所有分片小于 512 KiB，文件名使用内容摘要。发布时先上传不可变分片，再替换索引。客户端验证榜期、榜单和分页位置，离线可读取设备保存的索引和近期访问过的分片。设备仍可读取旧版全量缓存。
 
-`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.1.1`。市场元数据中的维护者为 `licpp`。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。
+艺人采集使用当期核实的来源 ID，`--source-archive` 保留当日逐源观察，可离线重放融合。可用 `scripts.enrich_qq_recordings` 从 QQ 目录补齐归档榜中疑似重复录音的音频编码大小，用于识别单曲与专辑重发。
+
+```sh
+.venv/bin/python -m scripts.collect_artist_top snapshot.json selected-issues.jsonl recording-reviews.json artist-top.json \
+  --date 2026-12-11 --source-archive artist-sources.json
+.venv/bin/python -m scripts.export_feed snapshot.json feed-dir --artist-top artist-top.json
+```
+
+旧版宿主支持点击播放单曲和手选分 P。整榜队列与推荐入口矢量图标的宿主接入条件见 [TODO](docs/TODO.md)。
+
+`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.1.2`。市场元数据中的维护者为 `licpp`。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。

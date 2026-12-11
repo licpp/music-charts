@@ -34,7 +34,7 @@ function harness(match: (identity: SongIdentity, signal: AbortSignal) => SongMat
           expect(args[1]).toEqual({})
           return matchCalls(args[0] as SongIdentity, options!.signal!)
         case 'catalog.search':
-          return { items: [{ candidate: 'manual-video', title: '手选视频' }] }
+          return { items: [{ candidate: 'manual-video', title: '手选视频', artwork: 'video-art', playCount: 12000, durationMs: 230000 }], next: 'next' }
         case 'catalog.resolve':
           expect(args[0]).toEqual({ candidate: 'manual-video' })
           return { tracks: [candidate] }
@@ -65,97 +65,69 @@ function harness(match: (identity: SongIdentity, signal: AbortSignal) => SongMat
     engine.dispatch('view', { id: 'home', action, payload, window: 'view-1' }))
   const load = (list: number, loaded: number, target: Record<string, Json> = { chart: 'mandarin' }) =>
     call('listUpdate', { list, loaded, ...target })
-  const next = (list = 1) => call('matchNext', { list })
-  const play = (list: number, id?: string, click = 'user-play') =>
-    call('playList', { list, ...(id !== undefined && { id }) }, click)
-  return { player, matchCalls, queue, call, load, next, play }
+  const play = (list: number, id: string, click = 'user-play') =>
+    call('playList', { list, id }, click)
+  return { player, matchCalls, queue, call, load, play }
 }
 
-describe('chart list matching and playback via the SDK', () => {
-  it('matches loaded rows only, honors the chosen part, filters and deduplicates in chart order', async () => {
-    const replies = [
-      matched(video('first'), video('wrong-choice', '5')),
-      { ...matched(video('unconfirmed')), decision: 'review' } as SongMatch,
-      matched(video('other-part', '2')),
-      matched(video('duplicate')),
-      matched({ ...video('unavailable'), source: { provider: 'bilibili', videoId: sources[0] } }),
-    ]
-    const h = harness(identity => replies[rows.findIndex(row => row.title === identity.title)])
-    await h.load(1, 1)
-    expect(await h.next()).toEqual({ more: true, id: '1', matched: true })
-    expect(await h.next()).toEqual({ more: false })
-    expect(h.matchCalls).toHaveBeenCalledTimes(1)
-    expect(h.matchCalls.mock.calls[0][0]).toEqual({ title: rows[0].title, artists: ['歌手'] })
-
-    expect(await h.load(1, 5)).toEqual(['1'])
-    await h.next()
-    await h.next()
-    await h.next()
-    await h.next()
-    expect(await h.next()).toEqual({ more: false })
+describe('explicit chart playback via the SDK', () => {
+  it('loads and switches lists without matching or playing and only sends the chosen reference', async () => {
+    const h = harness(identity => identity.title === rows[0].title
+      ? matched(video('chosen'), video('decoy', '2'))
+      : { ...matched(video('review')), decision: 'review' } as SongMatch)
+    await h.load(1, 2)
+    await h.load(1, 4)
+    await h.call('listStop', { list: 1 })
+    await h.load(2, 5)
+    expect(h.matchCalls).not.toHaveBeenCalled()
     expect(h.player).not.toHaveBeenCalled()
-
-    expect(await h.play(1)).toBe('played')
-    expect(await h.play(1, '3')).toBe('played')
-    expect(await h.play(1, '4')).toBe('played')
-    expect(await h.play(1, '2')).toBe('missing')
-    expect(h.player.mock.calls).toEqual([
-      [{ kind: 'play', tracks: ['first', 'other-part'], startAt: 0 }, 'user-play'],
-      [{ kind: 'play', tracks: ['first', 'other-part'], startAt: 1 }, 'user-play'],
-      [{ kind: 'play', tracks: ['duplicate', 'other-part'], startAt: 0 }, 'user-play'],
-    ])
+    await expect(h.call('matchNext', { list: 2 })).rejects.toThrow()
+    expect(await h.play(2, '1')).toBe('played')
+    expect(h.matchCalls.mock.calls[0][0]).toEqual({ title: rows[0].title, artists: ['歌手'] })
+    expect(await h.play(2, '2')).toBe('missing')
+    expect(h.player.mock.calls).toEqual([[{ kind: 'play', tracks: ['chosen'] }, 'user-play']])
   })
 
-  it('promotes an explicit click and reuses that in-flight match for the latest click', async () => {
+  it('cancels a superseded play without letting its result change the queue', async () => {
     const first = deferredMatch()
     const clicked = deferredMatch()
     const h = harness(identity => identity.title === rows[0].title ? first.promise : clicked.promise)
     await h.load(1, 2)
-    const background = h.next()
-    const firstSignal = h.matchCalls.mock.calls[0][1]
-    const superseded = h.play(1, '2', 'user-earlier')
-    void superseded.catch(() => undefined)
+    const superseded = h.play(1, '1', 'user-earlier')
+    const settled = expect(superseded).rejects.toThrow()
     const latest = h.play(1, '2', 'user-latest')
-    expect(firstSignal.aborted).toBe(true)
-    expect(h.matchCalls).toHaveBeenCalledTimes(2)
+    expect(h.matchCalls.mock.calls[0][1].aborted).toBe(true)
     clicked.resolve(matched(video('clicked', '3')))
     expect(await latest).toBe('played')
-    await expect(superseded).rejects.toThrow()
     first.resolve(matched(video('late')))
-    await background
-    expect(h.player.mock.calls).toEqual([
-      [{ kind: 'play', tracks: ['clicked'], startAt: 0 }, 'user-latest'],
-    ])
+    await settled
+    expect(h.player.mock.calls).toEqual([[{ kind: 'play', tracks: ['clicked'] }, 'user-latest']])
   })
 
-  it('isolates chart switches and hidden lists and reuses confirmed results within an artist list', async () => {
+  it('rejects requests for a disposed list and reuses the successful reference on a later click', async () => {
     const slow = deferredMatch()
     const h = harness(identity => identity.title === rows[0].title
       ? matched(video('same-recording')) : slow.promise)
     await h.load(1, 3)
-    await h.next()
+    await h.play(1, '1')
     const pending = h.play(1, '3')
-    void pending.catch(() => undefined)
+    const settled = expect(pending).rejects.toThrow()
     await h.call('listStop', { list: 1 })
     await h.load(2, 1, { chart: 'billboard' })
-    expect(await h.play(2)).toBe('empty')
+    await expect(h.play(1, '1')).rejects.toThrow()
     await expect(h.load(1, 3)).rejects.toThrow()
     slow.resolve(matched(video('obsolete', '4')))
-    await expect(pending).rejects.toThrow()
-    expect(h.player).not.toHaveBeenCalled()
-
-    await expect(h.load(3, 1, { chart: 'artists' })).rejects.toThrow()
-    expect(await h.load(3, 2, { artist: 'credited-artist' })).toEqual(['1'])
-    expect(await h.play(3)).toBe('played')
-    await h.next(3)
+    await settled
+    await h.load(3, 2, { artist: 'credited-artist' })
     expect(await h.play(3, '1')).toBe('played')
+    expect(h.matchCalls).toHaveBeenCalledTimes(2)
     expect(h.player.mock.calls).toEqual([
-      [{ kind: 'play', tracks: ['same-recording'], startAt: 0 }, 'user-play'],
-      [{ kind: 'play', tracks: ['obsolete', 'same-recording'], startAt: 1 }, 'user-play'],
+      [{ kind: 'play', tracks: ['same-recording'] }, 'user-play'],
+      [{ kind: 'play', tracks: ['same-recording'] }, 'user-play'],
     ])
   })
 
-  it('keeps the queue for empty, failed, and rate-limited matches and supports explicit retry', async () => {
+  it('preserves the queue for failed and rate-limited requests and retries explicit clicks', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
     const retryAt = Date.now() + 145_000
     let attempt = 0
@@ -166,16 +138,13 @@ describe('chart list matching and playback via the SDK', () => {
     })
     try {
       await h.load(1, 1)
-      expect(await h.next()).toEqual({ more: true, retryAt })
-      await h.load(2, 1)
-      expect(await h.play(2, '1')).toBe('limited')
-      expect(await h.play(2)).toBe('empty')
+      expect(await h.play(1, '1')).toBe('limited')
+      expect(await h.play(1, '1')).toBe('limited')
       expect(attempt).toBe(1)
       now.mockReturnValue(retryAt)
-      expect(await h.play(2, '1')).toBe('missing')
+      await expect(h.play(1, '1')).rejects.toThrow()
       expect(h.player).not.toHaveBeenCalled()
-      expect(await h.play(2, '1')).toBe('played')
-      expect(h.player).toHaveBeenCalledTimes(1)
+      expect(await h.play(1, '1')).toBe('played')
     } finally {
       now.mockRestore()
     }
@@ -185,31 +154,32 @@ describe('chart list matching and playback via the SDK', () => {
     let attempt = 0
     const h = harness(() => matched(video(++attempt === 1 ? 'expired' : 'current')))
     await h.load(1, 1)
-    await h.next()
+    await h.play(1, '1')
     h.player.mockImplementationOnce(() => { throw new PluginError('stale_context', '引用已失效') })
-    await expect(h.play(1)).rejects.toThrow()
-    expect(await h.play(1)).toBe('empty')
+    await expect(h.play(1, '1')).rejects.toThrow()
     expect(await h.play(1, '1')).toBe('played')
-    expect(h.player.mock.calls).toEqual([
-      [{ kind: 'play', tracks: ['expired'], startAt: 0 }, 'user-play'],
-      [{ kind: 'play', tracks: ['current'], startAt: 0 }, 'user-play'],
-    ])
+    expect(h.matchCalls).toHaveBeenCalledTimes(2)
   })
 
-  it('uses a manually chosen part in the list and preserves separate queue-add semantics', async () => {
+  it('keeps video metadata and resolves the user-selected part without pre-matching', async () => {
     const h = harness(() => matched(video('automatic')))
     await h.load(1, 2)
-    await h.next()
-    await h.call('songSearch', { version: 1, query: rows[1].title, selection: { list: 1, id: '2' } })
+    const page = await h.call('songSearch', { version: 1, query: rows[1].title, selection: { list: 1, id: '2' } })
+    expect(page).toEqual({ more: true, items: [{
+      candidate: 'manual-video', title: '手选视频', artwork: 'video-art', playCount: 12000, durationMs: 230000,
+    }] })
     await h.call('songResolve', { version: 1, candidate: 'manual-video' })
     await h.call('songUse', { version: 1, ref: 'manual-part', action: 'queue' }, 'user-queue')
     expect(h.queue).toHaveBeenCalledWith({ revision: 'revision-1', edit: { kind: 'add', tracks: ['manual-part'] } })
     expect(h.player).not.toHaveBeenCalled()
+    await h.call('songUse', { version: 1, ref: 'manual-part', action: 'preview' }, 'user-preview')
     await h.call('songUse', { version: 1, ref: 'manual-part', action: 'play' }, 'user-manual')
-    expect(h.player).toHaveBeenLastCalledWith({ kind: 'play', tracks: ['automatic', 'manual-part'], startAt: 1 }, 'user-manual')
-    expect(await h.play(1)).toBe('played')
+    expect(h.player.mock.calls).toEqual([
+      [{ kind: 'play', tracks: ['manual-part'] }, 'user-preview'],
+      [{ kind: 'play', tracks: ['manual-part'] }, 'user-manual'],
+    ])
     await h.load(2, 2, { artist: 'credited-artist' })
     await expect(h.call('songUse', { version: 1, ref: 'manual-part', action: 'play' }, 'user-stale')).rejects.toThrow()
-    expect(h.player).toHaveBeenCalledTimes(2)
+    expect(h.matchCalls).not.toHaveBeenCalled()
   })
 })

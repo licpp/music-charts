@@ -73,7 +73,7 @@ def netease_portrait(identifier):
         return None
 
 
-def artist_sources(charts, index):
+def artist_sources(charts, index, namespaces=('netease', 'qq')):
     providers = defaultdict(lambda: defaultdict(set))
     for chart in charts.values():
         if chart['source'] in OFFICIAL:
@@ -82,14 +82,14 @@ def artist_sources(charts, index):
             if not has_resolved_credits(chart, row, index.reviews):
                 continue
             namespace = recording_key(chart, row).split(':', 1)[0]
-            if namespace not in {'netease', 'qq'}:
+            if namespace not in namespaces:
                 continue
             # Canonicalize each original credit with the same rules used by the rankings.
             # Never interpret an ID introduced by a review as belonging to the source.
             originals = {(credit.get('id'), credit['name']) for credit in row['artists']}
             for credit in credited_artists(chart, row, index.reviews):
                 identifier = credit.get('id') or ''
-                pattern = r'[1-9][0-9]{0,15}' if namespace == 'netease' else r'[A-Za-z0-9]{14}'
+                pattern = r'[A-Za-z0-9]{14}' if namespace == 'qq' else r'[1-9][0-9]{0,15}'
                 if (identifier, credit['name']) in originals and re.fullmatch(pattern, identifier):
                     person = index.credit(namespace, credit)
                     providers[person['id']][namespace].add(identifier)

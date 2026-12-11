@@ -5,11 +5,11 @@ import { payloadObject, songActions } from './song-actions'
 import { listPlayback } from './list-playback'
 import { decodeCache, encodeCache } from './cache'
 import { downloadLatest } from './feed'
-import { retiredChartKey, type Snapshot } from './snapshot'
+import { pagedFeed, rowBatch, type PagedIndex } from './paged-feed'
+import { retiredChartKey, type ArtistTop, type Row, type Snapshot } from './snapshot'
 
 const files = import.meta.glob('./generated/snapshot.json', { eager: true, import: 'default' })
 const bundled = files['./generated/snapshot.json'] as Snapshot | undefined
-const rowBatch = 40
 
 function validKey(key: unknown, data: object): key is string {
   return typeof key === 'string' && Object.prototype.hasOwnProperty.call(data, key)
@@ -17,76 +17,134 @@ function validKey(key: unknown, data: object): key is string {
 
 export function activate(sdk: Sdk): void {
   registerCommands(sdk)
+  const feed = pagedFeed(sdk)
+  type Issue = Snapshot | PagedIndex
+  type Session = {
+    data: Issue
+    artwork: Map<string, Promise<ArtworkRef>>
+    loaded: Map<string, Row[]>
+    tops: Map<string, ArtistTop>
+  }
+  const views = new Map<string, Session>()
+  const opening = new Map<string, object>()
   let snapshot: Snapshot | null = bundled ?? null
+  let cacheRead: Promise<Snapshot | null> | undefined
   let refresh: Promise<Snapshot | null> | undefined
-  let lastAttempt = 0
-  const views = new Map<string, { data: Snapshot, artwork: Map<string, Promise<ArtworkRef>> }>()
+  let lastAttempt = -Infinity
 
-  async function getSnapshot() {
-    if (snapshot?.preview) return snapshot
+  function legacyCache() {
+    return cacheRead ??= snapshot
+      ? Promise.resolve(snapshot)
+      : sdk.storage.get(['latest-snapshot'], { partition: 'device' })
+        .then(([previous]) => snapshot = decodeCache(previous?.value), () => null)
+  }
+
+  function legacyRefresh() {
     if (refresh) return refresh
-    if (Date.now() - lastAttempt < 300_000) return snapshot
+    if (Date.now() - lastAttempt < 300_000) return Promise.resolve(snapshot)
     lastAttempt = Date.now()
     refresh = (async () => {
-      if (!snapshot) {
-        try {
-          const [previous] = await sdk.storage.get(['latest-snapshot'], { partition: 'device' })
-          snapshot = decodeCache(previous?.value)
-        } catch {
-          // A full new issue may still be available on the feed.
-        }
-      }
       try {
         const latest = await downloadLatest(sdk, snapshot)
         if (latest) {
           snapshot = latest
-          await sdk.storage.commit({
+          void sdk.storage.commit({
             partition: 'device', set: { 'latest-snapshot': encodeCache(latest) as Json },
           }).catch(() => undefined)
         }
       } catch {
-        // Keep the last complete issue if the next issue cannot be loaded.
+        // Keep the previous complete legacy issue.
       }
       return snapshot
     })().finally(() => { refresh = undefined })
     return refresh
   }
 
-  function rowsFor(data: Snapshot, { chart, artist }: Record<string, unknown>) {
-    if (chart !== retiredChartKey && validKey(chart, data.charts)) return data.charts[chart].rows
-    if (validKey(artist, data.artistSongs)) return data.artistSongs[artist]
+  async function getIssue(): Promise<Issue | null> {
+    if (snapshot?.preview) return snapshot
+    const stored = await feed.stored()
+    const indexed = feed.current()
+    if (stored) return stored
+    const cached = await legacyCache()
+    if (cached) {
+      // The older full cache is usable during the first v2 refresh.
+      void indexed.then(value => { if (!value) void legacyRefresh() })
+      return cached
+    }
+    return await indexed ?? await legacyRefresh()
+  }
+
+  function listKey({ chart, artist }: Record<string, unknown>, data: Issue) {
+    if (chart !== retiredChartKey && validKey(chart, data.charts)) return 'chart:' + chart
+    if (typeof artist === 'string' && /^artist-[a-f0-9]{24}$/.test(artist)) return 'artist:' + artist
   }
 
   const hasView = (window: string) => views.has(window)
   const playback = listPlayback(sdk, (window, target) => {
-    const data = views.get(window)?.data
-    if (data && target.chart !== 'artists') return rowsFor(data, target)
+    const view = views.get(window)
+    const key = view && listKey(target, view.data)
+    if (key && key !== 'chart:artists') return view?.loaded.get(key)
   }, hasView)
   const songs = songActions(sdk, hasView, playback.play)
   sdk.views.handle('home', {
     ...songs.handlers,
     ...playback.handlers,
     async snapshot(_payload, window) {
-      const data = await getSnapshot()
-      if (!data) return null
-      const previous = views.get(window)
-      if (previous && previous.data !== data) playback.reset(window)
-      const artwork = previous?.artwork ?? new Map<string, Promise<ArtworkRef>>()
-      views.set(window, { data, artwork })
-      const { [retiredChartKey]: _retired, ...activeCharts } = data.charts
-      const charts = Object.fromEntries(Object.entries(activeCharts).map(([key, chart]) =>
-        [key, { ...chart, ...(chart.kind === 'official' && { officialUrl: data.sourceIssues[key]?.url ?? chart.officialUrl }),
-          count: chart.rows.length, rows: [] }]))
-      return { week: data.week, preview: data.preview, charts, artistSongs: {} }
+      const request = {}
+      opening.set(window, request)
+      try {
+        const data = await getIssue()
+        if (!data || opening.get(window) !== request) return null
+        const previous = views.get(window)
+        if (previous?.data !== data) {
+          playback.reset(window)
+          views.set(window, { data, artwork: previous?.artwork ?? new Map(), loaded: new Map(), tops: new Map() })
+        }
+        const { [retiredChartKey]: _retired, ...activeCharts } = data.charts
+        const charts = Object.fromEntries(Object.entries(activeCharts).map(([key, chart]) =>
+          [key, { title: chart.title, kind: chart.kind, issue: chart.issue ?? null,
+            ...(chart.kind === 'official' && { officialUrl: data.sourceIssues[key]?.url ?? chart.officialUrl }),
+            count: chart.count ?? chart.rows.length, rows: [] }]))
+        return { week: data.week, preview: data.preview, charts, artistSongs: {} }
+      } finally {
+        if (opening.get(window) === request) opening.delete(window)
+      }
     },
-    rows(payload, window) {
-      const { chart, artist, offset } = payloadObject(payload)
-      const data = views.get(window)?.data
-      if (!data || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+    async rows(payload, window) {
+      const target = payloadObject(payload)
+      const { chart, artist, offset } = target
+      const session = views.get(window)
+      const key = session && listKey(target, session.data)
+      if (!session || !key || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset % rowBatch) {
         throw new Error('Invalid chart request')
       }
-      const rows = rowsFor(data, { chart, artist }) ?? []
-      return { total: rows.length, rows: rows.slice(offset, offset + rowBatch) } as Json
+      const { data } = session
+      let rows: Row[]
+      let total: number
+      let artistInfo: Omit<ArtistTop, 'rows'> | undefined
+      if (key.startsWith('chart:') && validKey(chart, data.charts)) {
+        const entry = data.charts[chart]
+        total = entry.count ?? entry.rows.length
+        rows = 'version' in data ? await feed.chartPage(data, chart, offset) : entry.rows.slice(offset, offset + rowBatch)
+      } else if (typeof artist === 'string') {
+        const top = 'version' in data ? await feed.artistPage(data, artist) : data.artistTop?.[artist]
+        const weekly = 'version' in data ? [] : data.artistSongs[artist] ?? []
+        const list = top?.rows ?? weekly
+        if (top) {
+          const { rows: _rows, ...info } = top
+          artistInfo = info
+          session.tops.set(artist, top)
+        }
+        total = list.length
+        rows = list.slice(offset, offset + rowBatch)
+      } else {
+        throw new Error('Invalid chart request')
+      }
+      if (views.get(window) !== session) throw new Error('Chart session closed')
+      const previous = session.loaded.get(key) ?? []
+      if (offset > previous.length) throw new Error('Invalid chart page offset')
+      if (offset === previous.length && rows.length) session.loaded.set(key, previous.concat(rows))
+      return { total, rows, ...(artistInfo && { artistInfo }) } as Json
     },
     async artwork(payload, window) {
       const session = views.get(window)
@@ -94,7 +152,7 @@ export function activate(sdk: Sdk): void {
       const { data, artwork } = session
       const { urls, artist, size } = payloadObject(payload)
       const portrait = typeof artist === 'string'
-        ? data.charts.artists?.rows.find(row => row.id === artist)?.artworkUrl
+        ? (session.loaded.get('chart:artists') ?? data.charts.artists?.rows)?.find(row => row.id === artist)?.artworkUrl
         : undefined
       const candidates = artworkCandidates(Array.isArray(urls) ? urls : [portrait],
         size === 'preview' ? 'preview' : 'thumbnail')
@@ -108,6 +166,7 @@ export function activate(sdk: Sdk): void {
           throw error
         })
         artwork.set(url, reference)
+        if (artwork.size > 320) artwork.delete(artwork.keys().next().value!)
         return reference
       }))
       return references.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
@@ -121,9 +180,12 @@ export function activate(sdk: Sdk): void {
     },
     async source(payload, window) {
       const { source, url } = payloadObject(payload)
-      const data = views.get(window)?.data
+      const session = views.get(window)
+      const data = session?.data
       const issues = data?.sourceIssues
       const allowed = source !== retiredChartKey && typeof url === 'string' && (
+        (typeof source === 'string' && [...session?.tops.values() ?? []].some(top =>
+          top.sources.some(entry => entry.source === source && entry.url === url))) ||
         (issues && validKey(source, issues) && issues[source].url === url) ||
         (data && validKey(source, data.charts) && data.charts[source].kind === 'official' &&
           data.charts[source].officialUrl === url)
@@ -133,6 +195,7 @@ export function activate(sdk: Sdk): void {
     },
   })
   sdk.views.on('closed', ({ value }) => {
+    opening.delete(value.instance)
     views.delete(value.instance)
     songs.close(value.instance)
     playback.reset(value.instance)
@@ -140,7 +203,7 @@ export function activate(sdk: Sdk): void {
   sdk.views.on('slotVisibilityChanged', ({ value }) => {
     if (value.id !== 'charts' || !value.visible) return
     return sdk.views.publishSlot('charts', {
-      title: '音乐榜', label: '周榜', description: '流行歌曲与歌手',
+      title: '音乐榜', description: '流行歌曲与歌手',
       action: { command: 'open-charts' },
     })
   })

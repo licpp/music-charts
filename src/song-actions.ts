@@ -83,10 +83,10 @@ export function songActions(
           }, { signal })
           signal.throwIfAborted()
           search.next = result.next
-          const items = result.items.flatMap(({ candidate, title, uploader, durationMs }) => {
+          const items = result.items.flatMap(({ candidate, title, uploader, durationMs, playCount, artwork }) => {
             if (search.candidates.has(candidate)) return []
             search.candidates.add(candidate)
-            return [{ candidate, title, uploader, durationMs }]
+            return [{ candidate, title, uploader, durationMs, playCount, artwork }]
           })
           return { items, more: Boolean(search.next) }
         })
@@ -100,6 +100,9 @@ export function songActions(
           const result = await sdk.catalog.resolve({ candidate }, { signal })
           signal.throwIfAborted()
           search.tracks = new Map(result.tracks.map(track => [track.ref, track]))
+          if (input.preview === true && result.tracks.length === 1) {
+            await sdk.player.run({ kind: 'play', tracks: [result.tracks[0].ref] }, { signal })
+          }
           return result.tracks.map(({ ref, title, durationMs }) => ({ ref, title, durationMs }))
         })
       },
@@ -114,7 +117,7 @@ export function songActions(
           if (input.action === 'play' && search.selection) {
             const { list, id } = search.selection
             if (await play(window, list, id, track) !== 'played') throw new Error('该分 P 无法播放')
-          } else if (input.action === 'play') {
+          } else if (input.action === 'play' || input.action === 'preview') {
             await sdk.player.run({ kind: 'play', tracks: [ref] }, { signal })
           } else if (input.action === 'queue') {
             const player = await sdk.player.getState({ signal })

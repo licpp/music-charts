@@ -137,6 +137,27 @@ def qq_artwork(item):
     return None
 
 
+def qq_media_signature(item):
+    # QQ reissues can get a new track ID and release date while keeping the
+    # same encoded audio. Require multiple independent format sizes.
+    media = item.get('file')
+    if not isinstance(media, dict):
+        return None
+    sizes = [media.get(f'size_{codec}') or 0 for codec in ('48aac', '96aac', '192aac', 'flac')]
+    if all(type(size) is int and size >= 0 for size in sizes) and sum(size > 0 for size in sizes) >= 3:
+        return ':'.join(map(str, sizes))
+    return None
+
+
+def qq_request(module, method, params):
+    return {'module': module, 'method': method, 'param': params}
+
+
+def qq_musicu(request):
+    url = 'https://u.y.qq.com/cgi-bin/musicu.fcg?' + urlencode({'data': json.dumps(request, separators=(',', ':'))})
+    return get_json(url, referer='https://y.qq.com/')
+
+
 def new_row(rank, identifier, title, artists, **extra):
     cover = artwork_url(extra.pop('artworkUrl', None))
     return dict(rank=int(rank), id=str(identifier), title=title, artists=artists,
@@ -151,9 +172,7 @@ def qq_page(chart_id, offset, period):
     params = {'topid': chart_id, 'offset': offset, 'num': 100}
     if period:
         params['period'] = period
-    request = {'req': {'module': 'musicToplist.ToplistInfoServer', 'method': 'GetDetail', 'param': params}}
-    url = 'https://u.y.qq.com/cgi-bin/musicu.fcg?' + urlencode({'data': json.dumps(request, separators=(',', ':'))})
-    result = get_json(url, referer='https://y.qq.com/')['req']
+    result = qq_musicu({'req': qq_request('musicToplist.ToplistInfoServer', 'GetDetail', params)})['req']
     if result['code']:
         raise ValueError(f'QQ status {result["code"]}')
     return result['data']
@@ -183,7 +202,8 @@ def qq(spec, requested):
                                 [person(x['name'], x.get('mid')) for x in item['singer']],
                                 language=QQ_LANGUAGES.get(language, 'other' if language in {2, 4, 6, 7, 8, 9, 11, 12, 16, 18, 24, 25} else None),
                                 duration=item.get('interval'), release=item.get('time_public'),
-                                version=item.get('subtitle') or None, artworkUrl=qq_artwork(item)))
+                                version=item.get('subtitle') or None, artworkUrl=qq_artwork(item),
+                                **({'mediaSignature': signature} if (signature := qq_media_signature(item)) else {})))
     return {'rows': rows, 'depth': depth, 'depthConfirmed': True, 'issue': chart['updateTime'][:10], 'period': period,
             'url': f'https://y.qq.com/n/ryqq/toplist/{spec.key}',
             'description': chart.get('intro')}

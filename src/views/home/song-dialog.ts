@@ -1,11 +1,17 @@
-import type { SdkValue } from '@bilimusic/plugin-sdk'
+import type { SdkValue, VideoCandidate } from '@bilimusic/plugin-sdk'
 import { view } from '@bilimusic/plugin-sdk/view'
 import type { SongSelection } from '../../list-playback'
 import type { Row } from '../../snapshot'
-import { browserPreview } from './artwork'
+import { browserPreview, cover, createPageArtwork } from './artwork'
 import { button, el } from './dom'
 
-type Candidate = { candidate: string, title: string, uploader?: string, durationMs?: number }
+type Candidate = Pick<VideoCandidate, 'candidate' | 'title' | 'uploader' | 'durationMs' | 'playCount' | 'artwork'>
+
+function playCount(value?: number) {
+  if (value === undefined || value < 0) return ''
+  if (value < 10_000) return value.toLocaleString('zh-CN') + ' 次播放'
+  return (value / 10_000).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' 万次播放'
+}
 type Part = { ref: string, title: string, durationMs?: number }
 
 function duration(value?: number) {
@@ -14,26 +20,29 @@ function duration(value?: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 }
 
-export function openSong(row: Row, origin: HTMLButtonElement, selection?: SongSelection, onPlayed?: () => void, onClose?: () => void) {
+export function openSong(row: Row, origin: HTMLButtonElement, selection?: SongSelection) {
   const credits = (row.artists ?? []).map(artist => artist.name)
   const query = [row.title, ...credits].join(' ').slice(0, 1024)
-  openSearch(query, origin, row.title, credits.join('、'), selection, onPlayed, onClose)
+  openSearch(query, origin, row.title, credits.join('、'), selection)
 }
 
 let operation = 0
 
 export function openSearch(
   query: string, origin: HTMLButtonElement, title: string, credits = '',
-  selection?: SongSelection, onPlayed?: () => void, onClose?: () => void,
+  selection?: SongSelection,
 ) {
   const dialog = el('dialog', '', 'song-dialog')
   const header = el('header', '', 'dialog-heading')
   const heading = el('h2', title)
   heading.id = 'song-title'
+  heading.tabIndex = -1
+  heading.setAttribute('autofocus', '')
   const subtitle = el('p', credits, 'credits')
   const copy = el('div')
-  copy.append(heading, subtitle)
-  header.append(copy, button('关闭', () => dialog.close(), 'action'))
+  copy.append(heading)
+  if (credits) copy.append(subtitle)
+  header.append(copy, button('关闭', () => dialog.close(), 'action dialog-close'))
   dialog.setAttribute('aria-labelledby', heading.id)
 
   const form = el('form', '', 'search-form')
@@ -48,6 +57,9 @@ export function openSearch(
   const status = el('p', '', 'empty')
   status.setAttribute('role', 'status')
   const results = el('ul', '', 'video-results')
+  const scroll = el('div', '', 'video-scroll')
+  scroll.append(results)
+  let artwork = createPageArtwork(scroll)
   const more = button('加载更多视频', () => { void searchVideos(true) }, 'action')
   more.hidden = true
   const fallback = browserPreview
@@ -70,12 +82,22 @@ export function openSearch(
   }
   const footer = el('footer', '', 'dialog-actions')
   if (!browserPreview) footer.append(more, fallback)
-  dialog.append(header, form, status, results, footer)
+  dialog.append(header, form, status, scroll, footer)
 
   const lifetime = new AbortController()
   let version = 0
   let busy = false
-  let expanded: HTMLElement | undefined
+  let expanded: { list: HTMLElement, control: HTMLButtonElement } | undefined
+  let selected: string | undefined
+  let activeQuery = ''
+  let hasMore = false
+
+  function syncMore() {
+    more.hidden = !hasMore || input.value.trim() !== activeQuery
+    more.disabled = busy
+    search.disabled = busy || !input.value.trim()
+  }
+  input.addEventListener('input', syncMore)
 
   function request<T extends SdkValue>(action: string, payload: Record<string, SdkValue>) {
     return view.request<T>(action, { ...payload, version }, { signal: lifetime.signal })
@@ -85,6 +107,7 @@ export function openSearch(
     if (busy || lifetime.signal.aborted) return
     busy = true
     dialog.setAttribute('aria-busy', 'true')
+    syncMore()
     try {
       await action()
     } catch (error) {
@@ -94,27 +117,35 @@ export function openSearch(
     } finally {
       busy = false
       dialog.removeAttribute('aria-busy')
+      syncMore()
     }
   }
 
   function append(item: Candidate) {
     const row = el('li')
-    const label = el('strong', item.title)
-    const facts = el('small', [item.uploader, duration(item.durationMs)].filter(Boolean).join(' · '))
+    const facts = [playCount(item.playCount), duration(item.durationMs)].filter(Boolean).join(' · ')
     const partList = el('div', '', 'video-parts')
+    partList.id = 'video-parts-' + version + '-' + results.childElementCount
     partList.hidden = true
-    const resolve = button('选择', () => {
+
+    function showParts(preview: boolean) {
       void run(async () => {
-        if (expanded) expanded.hidden = true
+        if (expanded) {
+          expanded.list.hidden = true
+          expanded.control.setAttribute('aria-expanded', 'false')
+        }
         status.textContent = '正在读取视频分 P…'
-        const parts = await request<Part[]>('songResolve', { candidate: item.candidate })
+        const parts = await request<Part[]>('songResolve', { candidate: item.candidate, preview })
         if (!dialog.open) return
         partList.replaceChildren()
+        if (parts.length > 1) partList.append(el('p', '选择分 P', 'parts-label'))
         for (const part of parts) {
           const option = el('div', '', 'part')
-          const name = el('span', [part.title, duration(part.durationMs)].filter(Boolean).join(' · '))
+          const name = el('div', '', 'video-copy')
+          name.append(el('strong', part.title), el('small', duration(part.durationMs)))
           const actions = el('div', '', 'part-actions')
           for (const [action, text, success] of [
+            ['preview', '试听', '正在试听。'],
             ['play', '播放', '已开始播放。'],
             ['queue', '加入队列', '已加入队列。'],
             ['playlist', '加入歌单', '已加入歌单。'],
@@ -123,40 +154,65 @@ export function openSearch(
               void run(async () => {
                 status.textContent = '正在' + text + '…'
                 const applied = await request<boolean>('songUse', { ref: part.ref, action })
-                if (applied && action === 'play') onPlayed?.()
+                if (applied && action === 'play') {
+                  selected = part.ref
+                  for (const previous of results.querySelectorAll('[data-selected]')) previous.removeAttribute('data-selected')
+                  control.dataset.selected = 'true'
+                }
                 if (dialog.open) status.textContent = applied ? success : '已取消选择歌单。'
               })
-            }, 'action')
+            }, action === 'play' ? 'action part-play' : 'action')
             control.setAttribute('aria-label', text + ' ' + part.title)
+            if (action === 'play' && selected === part.ref) control.dataset.selected = 'true'
             actions.append(control)
           }
           option.append(name, actions)
           partList.append(option)
         }
-        status.textContent = parts.length ? '' : '该视频暂无可播放分 P。'
-        expanded = partList
+        status.textContent = parts.length ? (preview && parts.length === 1 ? '正在试听。' : '') : '该视频暂无可播放分 P。'
+        expanded = { list: partList, control: resolve }
         partList.hidden = !parts.length
-        partList.querySelector('button')?.focus()
+        resolve.setAttribute('aria-expanded', String(!partList.hidden))
+        if (parts.length) partList.querySelector('button')?.focus()
       })
-    }, 'action')
+    }
+
+    const resolve = button('选择', () => showParts(false), 'action video-select')
     resolve.setAttribute('aria-label', '选择视频 ' + item.title)
+    resolve.setAttribute('aria-controls', partList.id)
+    resolve.setAttribute('aria-expanded', 'false')
+    const preview = button('', () => showParts(true), 'action video-preview')
+    preview.setAttribute('aria-label', '试听 ' + item.title)
+    const icon = el('span', '▶', 'preview-icon')
+    icon.setAttribute('aria-hidden', 'true')
+    preview.append(cover({ ref: item.artwork }), icon)
     const info = el('div', '', 'video-copy')
-    info.append(label, facts)
+    const title = el('strong', item.title)
+    title.title = item.title
+    info.append(title)
+    if (item.uploader) info.append(el('span', item.uploader, 'video-uploader'))
+    if (facts) info.append(el('small', facts, 'video-facts'))
     const line = el('div', '', 'video-line')
-    line.append(info, resolve)
+    line.append(preview, info, resolve)
     row.append(line, partList)
     results.append(row)
+    artwork.add(row)
   }
 
   async function searchVideos(appendPage = false) {
     const value = input.value.trim()
-    if (!value) return
+    if (!value || (appendPage && (!hasMore || value !== activeQuery))) return
     return run(async () => {
       if (!appendPage) {
         version = ++operation
-        more.hidden = true
+        activeQuery = value
+        hasMore = false
+        syncMore()
         expanded = undefined
+        artwork.dispose()
+        artwork = createPageArtwork(scroll)
         results.replaceChildren()
+        scroll.scrollTop = 0
       }
       status.textContent = '正在搜索 B 站视频…'
       const page = await request<{ items: Candidate[], more: boolean }>(
@@ -166,7 +222,8 @@ export function openSearch(
       const hadFocus = document.activeElement === more
       const firstNew = results.childElementCount
       for (const result of page.items) append(result)
-      more.hidden = !page.more
+      hasMore = page.more
+      syncMore()
       if (hadFocus) {
         const nextControl = results.children[firstNew]?.querySelector('button')
         if (nextControl || more.hidden) (nextControl ?? input).focus({ preventScroll: true })
@@ -182,9 +239,9 @@ export function openSearch(
   })
   dialog.addEventListener('close', () => {
     lifetime.abort()
+    artwork.dispose()
     if (version && !browserPreview) void view.request('songClose', { version }).catch(() => undefined)
     dialog.remove()
-    onClose?.()
     origin.focus({ preventScroll: true })
   }, { once: true })
   document.body.append(dialog)

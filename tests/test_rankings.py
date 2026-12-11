@@ -7,12 +7,13 @@ import unittest
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
-from chart_data.identity import load_artist_aliases, load_artist_profiles
+from chart_data.identity import ArtistIndex, digest, load_artist_aliases, load_artist_profiles
 from chart_data.rankings import (build_snapshot, catalog_status, group_recordings, order, recording_artwork,
                                  recording_key, score_sights, select_issues)
 from chart_data.sources import (OFFICIAL, SOURCES, apple, artwork_url, canonicalize_japan_artists,
                                 enrich_kugou_artwork, fetch, netease, new_row, parse_billboard, parse_japan,
                                 person, qq, validate)
+from scripts.collect_artist_top import fuse_artist
 from scripts.enrich_apple import enrich, resolve_credits, track_page_credits
 from scripts.enrich_musicbrainz import match_recording
 from scripts.generate import public_snapshot
@@ -165,6 +166,35 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual([hit['sourceId'] for hit in rows[0]['evidence']], ['single', 'region'])
         self.assertEqual(rows[0]['score'], 1)
+
+    def test_qq_single_and_album_tracks_need_shared_audio_evidence_to_merge(self):
+        def recording(key, title, release, signature, version=None):
+            return new_row(1, key, title, [person('歌手', '42')], duration=226,
+                           release=release, mediaSignature=signature, version=version)
+        first = source('qq-hk', recording('one', '無名歌', '2026-01-01', '120:240:360:480'))
+        second = source('joox-hk', recording('two', '无名歌', '2026-12-01', '120:240:360:480'))
+        records, _ = group_recordings({'first': first, 'second': second}, {})
+        self.assertEqual(len(records), 1)
+        second['rows'][0]['version'] = 'Live'
+        records, _ = group_recordings({'first': first, 'second': second}, {})
+        self.assertEqual(len(records), 2)
+
+    def test_artist_top_fuses_direct_lists_and_attaches_weekly_as_evidence(self):
+        qq = source('qq-hot', track(1, 'a', '測試歌曲', duration=210),
+                    track(2, 'cover', '別首', artist='歌手乙', duration=235))
+        netease = source('netease-hot', track(1, 'b', '测试歌曲', duration=210.4),
+                         track(2, 'live', '测试歌曲 (Live)', duration=208))
+        apple = source('apple-hk', track(1, 'week', '測試歌曲', duration=210.4),
+                       track(2, 'week-only', '本週限定', duration=200))
+        qq.update(listId='qq-artist-id', listLabel='QQ')
+        netease.update(listId='netease-artist-id', listLabel='网易云')
+        artist = digest('artist', '歌手')
+        index = ArtistIndex({}, {})
+        result = fuse_artist(artist, [qq, netease], {'apple-hk': apple}, index)
+        self.assertEqual({source['family'] for source in result['sources']}, {'tme', 'netease'})
+        self.assertEqual([row['title'] for row in result['rows']], ['测试歌曲', '测试歌曲 (Live)'])
+        self.assertEqual({entry['source'] for entry in result['rows'][0]['evidence']},
+                         {'qq-artist-id', 'netease-artist-id', 'apple-hk'})
 
     def test_release_and_duration_outweigh_ambiguous_runtime_only_matches(self):
         datasets = [source('apple-hk', track(id='a', duration=210, release='2026-12-01')),
