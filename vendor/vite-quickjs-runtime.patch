@@ -1,0 +1,88 @@
+diff --git a/packages/vite-bmplugin/src/commands-build.test.ts b/packages/vite-bmplugin/src/commands-build.test.ts
+index a65c7ff..57b8e44 100644
+--- a/packages/vite-bmplugin/src/commands-build.test.ts
++++ b/packages/vite-bmplugin/src/commands-build.test.ts
+@@ -53,7 +53,7 @@ const base = {
+   'bmplugin.config.ts': "export default {manifest: {id: 'author.commands'}}\n"
+ }
+ 
+-const command = "export default {\n  kind: 'command',\n  manifest: {title: 'Hello'},\n  handler: sdk => sdk\n}\n"
++const command = "export default {\n  kind: 'command',\n  manifest: {title: 'Hello'},\n  handler: (sdk, args, context) => [sdk.marker, args, context]\n}\n"
+ 
+ const importsCommands =
+   "import {registerCommands} from 'virtual:bmplugin/commands'\nexport const activate = (sdk: never): void => registerCommands(sdk)\n"
+@@ -97,6 +97,12 @@ describe('bilimusic virtual commands module', () => {
+     const code = new TextDecoder().decode(archive.files.get('code/main.js'))
+     expect(code).toContain('hello')
+     expect(code).toContain('commands.bind')
++    const {activate} = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
++    const handlers = new Map<string, (args: unknown, context: unknown) => unknown>()
++    activate({marker: 'sdk', commands: {bind: handlers.set.bind(handlers)}})
++    expect(handlers.get('hello')?.({track: 42}, {trigger: 'menu'})).toEqual([
++      'sdk', {track: 42}, {trigger: 'menu'}
++    ])
+   })
+ 
+   it('warns when commands are discovered but the entry never imports the module', async () => {
+diff --git a/packages/vite-bmplugin/src/entry-build.test.ts b/packages/vite-bmplugin/src/entry-build.test.ts
+index 4971729..e0bf28b 100644
+--- a/packages/vite-bmplugin/src/entry-build.test.ts
++++ b/packages/vite-bmplugin/src/entry-build.test.ts
+@@ -95,6 +95,22 @@ describe('bilimusic entry build', () => {
+     ])
+   })
+ 
++  it('bundles SDK subpaths that QuickJS does not expose', async () => {
++    const sdkContract = createRequire(import.meta.url).resolve('@bilimusic/plugin-sdk/contract')
++    const root = await fixture({
++      ...base,
++      'src/main.ts':
++        "import {PACKAGE_FORMAT} from '@bilimusic/plugin-sdk/contract'\nexport const activate = () => PACKAGE_FORMAT\n"
++    })
++    await runBuild(root, 'production', undefined, {
++      alias: {'@bilimusic/plugin-sdk/contract': sdkContract}
++    })
++
++    const code = await readFile(join(root, 'dist/plugin/production/build/code/main.js'), 'utf8')
++    expect(code).not.toContain('@bilimusic/plugin-sdk/contract')
++    expect(code).toContain('bmplugin/1')
++  })
++
+   it('rejects Vite environments the adapter does not own', async () => {
+     const root = await fixture({
+       ...base,
+diff --git a/packages/vite-bmplugin/src/index.ts b/packages/vite-bmplugin/src/index.ts
+index 76225b0..1a0277d 100644
+--- a/packages/vite-bmplugin/src/index.ts
++++ b/packages/vite-bmplugin/src/index.ts
+@@ -133,7 +133,8 @@ function commandsModule(commands: readonly DiscoveredCommand[]): string {
+     (command, index) => `import command${index} from ${JSON.stringify(normalizedPath(command.file))}`
+   )
+   const binds = commands.map(
+-    (command, index) => `  sdk.commands.bind(${JSON.stringify(command.id)}, command${index}.handler)`
++    (command, index) =>
++      `  sdk.commands.bind(${JSON.stringify(command.id)}, (args, context) => command${index}.handler(sdk, args, context))`
+   )
+   return [...imports, '', 'export function registerCommands(sdk) {', ...binds, '}', ''].join('\n')
+ }
+@@ -152,10 +153,6 @@ function resolveEntry(root: string, requested: string | false | undefined): stri
+   return undefined
+ }
+ 
+-function isSdkImport(id: string): boolean {
+-  return id === SDK_PACKAGE || id.startsWith(`${SDK_PACKAGE}/`)
+-}
+-
+ function isNodeBuiltin(id: string): boolean {
+   return id.startsWith('node:') || builtinModules.includes(id)
+ }
+@@ -325,7 +322,8 @@ export function bilimusic(options: BmpluginOptions = {}): Plugin {
+     build: NonNullable<UserConfig['build']> | undefined,
+     entry: string
+   ): PluginRolldownOptions {
+-    codeOptions ??= pluginRolldownOptions(build, entry, isSdkImport)
++    // QuickJS exposes only the SDK root as a built-in module.
++    codeOptions ??= pluginRolldownOptions(build, entry, id => id === SDK_PACKAGE)
+     return codeOptions
+   }
+ 

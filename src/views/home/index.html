@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>音乐榜</title>
+  </head>
+  <body>
+    <main class="page">
+      <header class="masthead">
+        <h1>音乐榜</h1>
+        <p id="week"></p>
+      </header>
+      <nav id="categories" aria-label="榜单分类">
+        <div class="category-list"></div>
+      </nav>
+      <div id="notice" class="notice"></div>
+      <section id="chart" aria-labelledby="chart-title"></section>
+      <section id="artist" aria-labelledby="artist-title" hidden></section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

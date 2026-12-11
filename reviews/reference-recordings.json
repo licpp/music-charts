@@ -1,0 +1,96 @@
+{
+  "recordings": {
+    "rthk:66b4597fb4e7fca645e87cae": {
+      "language": "cantonese",
+      "evidence": "Taiwan Song's Cantonese new-release chart credits Mike 曾比特 and the 2026-10-30 release",
+      "source": "https://song.corp.com.tw/music/music.aspx?code=4qbXIcYiGvmfQe2oiI"
+    },
+    "rthk:b4bb07e0cd97b2b4b171fbd6": {
+      "language": "cantonese",
+      "evidence": "Taiwan Song's Cantonese new-release chart credits 劉德華 and the 2026-11-13 single",
+      "source": "https://song.corp.com.tw/music/music.aspx?code=Kswskf5whgbL4ya-E3"
+    },
+    "rthk:e20d1dd28ecf197af3cf158b": {
+      "language": "cantonese",
+      "evidence": "am730's release report identifies 王灝兒's matched single as Cantonese",
+      "source": "https://www.am730.com.hk/article/1061172"
+    },
+    "apple:535824738": {
+      "recording": "jay-leaf-of-ye-sunny-day",
+      "language": "mandarin",
+      "evidence": "Apple CN/TW track ID, 2003-07-31, artist 300117743, 269747 ms"
+    },
+    "apple:1721464906": {
+      "recording": "jay-leaf-of-ye-sunny-day",
+      "language": "mandarin",
+      "evidence": "Apple HK, same artist ID, release date, normalized title and 269747 ms as Apple 535824738"
+    },
+    "qq:0039MnYb0qxYhV": {
+      "recording": "jay-leaf-of-ye-sunny-day",
+      "evidence": "QQ 周杰伦 晴天, 2003-07-31, 269 s, no distinct version marker"
+    },
+    "apple:536115195": {
+      "recording": "jay-common-jasmine-orange",
+      "language": "mandarin",
+      "evidence": "Apple CN/TW track ID, 2004-08-03, artist 300117743, 297200 ms"
+    },
+    "apple:1721450037": {
+      "recording": "jay-common-jasmine-orange",
+      "language": "mandarin",
+      "evidence": "Apple HK, same artist ID, release date, normalized title and 297200 ms as Apple 536115195"
+    },
+    "qq:004Z8Ihr0JIu5s": {
+      "recording": "jay-common-jasmine-orange",
+      "evidence": "QQ rank 138, same primary 周杰伦 credit, 2004-08-03 release, and 299 s versus Apple 297.200 s"
+    },
+    "apple:536115199": {
+      "recording": "jay-stranded",
+      "language": "mandarin",
+      "evidence": "Apple CN/TW track ID, 2004-08-03, artist 300117743, 238133 ms"
+    },
+    "apple:1721450047": {
+      "recording": "jay-stranded",
+      "language": "mandarin",
+      "evidence": "Apple HK, same artist ID, release date, normalized title and 238133 ms as Apple 536115199"
+    },
+    "qq:001Bbywq2gicae": {
+      "recording": "jay-stranded",
+      "evidence": "QQ rank 122, same primary 周杰伦 credit, 2004-08-03 release, and 240 s versus Apple 238.133 s"
+    },
+    "apple:6836200084": {
+      "recording": "kiri-t-555pm-bus-live",
+      "language": "cantonese",
+      "evidence": "2026-11-26 live release, 246176 ms, matching QQ title and timing"
+    },
+    "qq:002RYdIi22DDlt": {
+      "recording": "kiri-t-555pm-bus-live",
+      "evidence": "Same Kiri T title, 2026-11-26 release and 246 s as Apple 6836200084"
+    },
+    "qq:002nBWui0y5bbM": {
+      "recording": "zhou-taichu-wake-from-a-daydream",
+      "evidence": "QQ 周太初 白日梦醒 original recording, 211 s"
+    },
+    "netease:3464770835": {
+      "recording": "zhou-taichu-wake-from-a-daydream",
+      "evidence": "网易云曲库同名同歌手，212 s"
+    },
+    "netease:3457169400": {
+      "language": "english",
+      "categories": ["acg"],
+      "evidence": "https://mili.wiki.gg/wiki/City_Blue"
+    },
+    "apple:913803072": {
+      "language": "other",
+      "evidence": "Apple 2014 BESTie release, same Korean song 연애의 조건 identified in the NetEase catalog"
+    }
+  },
+  "catalog": {
+    "zhou-taichu-wake-from-a-daydream": {
+      "netease-hot": {
+        "state": "available",
+        "checked": "2026-12-11",
+        "evidence": "网易云 3464770835，曲目与时长吻合，曲库匿名查询返回可播放码率"
+      }
+    }
+  }
+}

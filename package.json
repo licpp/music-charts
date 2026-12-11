@@ -1,0 +1,31 @@
+{
+  "name": "licpp.music-charts",
+  "version": "0.1.0",
+  "author": "licpp",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --mode production",
+    "plugin:build": "vite build --mode production",
+    "test": "vitest run",
+    "plugin:test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "plugin:publish": "node scripts/publish.mjs"
+  },
+  "dependencies": {
+    "@bilimusic/plugin-sdk": "1.1.0"
+  },
+  "devDependencies": {
+    "@bilimusic/plugin-tools": "1.1.1",
+    "@bilimusic/vite-bmplugin": "file:vendor/bilimusic-vite-bmplugin-0.1.0-quickjs.tgz",
+    "@types/node": "24.10.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

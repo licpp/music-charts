@@ -1,0 +1,207 @@
+"""Identity rules shared by feed generation and ranking evaluation."""
+from collections import Counter, defaultdict
+from functools import lru_cache
+import gzip
+from hashlib import sha256
+import json
+import re
+import unicodedata
+
+from opencc import OpenCC
+
+from .sources import OFFICIAL, SOURCES
+
+
+CONVERTER = OpenCC('t2s')
+PUNCTUATION = str.maketrans({'’': "'", '‘': "'", '–': '-', '—': '-', '・': '·', ' ': ' '})
+VERSION = re.compile(
+    r'(?<![a-z])(?:live|remix|acoustic|instrumental|remaster(?:ed)?|sped up|slowed|demo|'
+    r'radio edit|extended(?: mix| edit| version)?|cover version|original version|'
+    r're[- ]?record(?:ed|ing)?|伴奏|现场(?:版)?|演唱会|重录(?:版)?|原版|'
+    r'纯音乐版|翻唱版|粤语版|国语版)(?![a-z])', re.I)
+ISRC = re.compile(r'[A-Z]{2}[A-Z0-9]{3}[0-9]{7}')
+CREDIT_SEPARATOR = re.compile(r'\s+(?:&|×|x|and|with|feat\.?|ft\.?)\s+|,\s+|、', re.I)
+
+
+@lru_cache(maxsize=32768)
+def normalized(value):
+    value = unicodedata.normalize('NFKC', value).translate(PUNCTUATION)
+    return ' '.join(CONVERTER.convert(value).casefold().split())
+
+
+def lexicon_key(value):
+    return ''.join(char for char in normalized(value) if char.isalnum())
+
+
+def load_artist_aliases(path):
+    data = path.read_bytes()
+    lexicon = json.loads(gzip.decompress(data) if data.startswith(b'\x1f\x8b') else data)
+    if lexicon.get('schemaVersion') != 1 or not isinstance(lexicon.get('artists'), list):
+        raise ValueError('expected a BiliMusic schema-v1 artist lexicon')
+    keys = defaultdict(set)
+    for alias, name in lexicon['aliases'].items():
+        keys[normalized(alias)].add(name)
+    for name in lexicon['artists']:
+        key = lexicon_key(name)
+        if key in keys:
+            keys[key].add(name)
+    return {key: sorted(names)[0] for key, names in keys.items()
+            if len({normalized(name) for name in names}) == 1}
+
+
+def load_artist_profiles(paths, aliases):
+    """Read MusicBrainz artist profiles independently of the weekly chart cache."""
+    names_by_alias = defaultdict(set)
+    for path in paths:
+        entries = json.loads(path.read_bytes())
+        for artist in entries if isinstance(entries, list) else [entries]:
+            primary = artist['name']
+            canonical = aliases.get(normalized(primary), aliases.get(lexicon_key(primary), primary))
+            names = {primary, *(item['name'] for item in artist.get('aliases', [])
+                                if item.get('type') == 'Artist name')}
+            han = {name for name in names if re.fullmatch(r'[\u3400-\u9fff]+', name)}
+            western = {name for name in names if re.fullmatch(r'[A-Za-z]+(?: [A-Za-z]+)+', name)}
+            # Some catalogs display a given name followed by the full Han-script name.
+            bilingual = {f'{name.split()[0]} {native}' for name in western for native in han}
+            for name in names | bilingual:
+                names_by_alias[normalized(name)].add(canonical)
+    combined = dict(aliases)
+    for name, candidates in names_by_alias.items():
+        old = combined.get(name, combined.get(lexicon_key(name)))
+        if old:
+            candidates.add(old)
+        if len({normalized(candidate) for candidate in candidates}) == 1:
+            combined[name] = old or min(candidates)
+    return combined
+
+
+def digest(kind, *parts):
+    return f'{kind}-{sha256(chr(0).join(parts).encode()).hexdigest()[:24]}'
+
+
+def recording_key(chart, row):
+    adapter = SOURCES[chart['source']].adapter
+    namespace = {'japan': 'bbjapan', 'bilibili': 'bili'}.get(adapter, adapter)
+    return f'{namespace}:{row["id"]}'
+
+
+def recording_isrc(row):
+    code = re.sub(r'[-\s]', '', row.get('isrc') or '').upper()
+    return code if ISRC.fullmatch(code) else None
+
+
+def variants(row):
+    # Inspect title qualifiers as well as provider version/subtitle fields.
+    title = normalized(row['title'])
+    suffixes = re.findall(r'\(([^()]*)\)|\[([^\[\]]*)\]|【([^【】]*)】', title)
+    fields = [normalized(row.get('version') or ''), *(x for parts in suffixes for x in parts),
+              title.rpartition(' - ')[2] if ' - ' in title else '']
+    markers = set()
+    for field in fields:
+        kinds = VERSION.findall(field)
+        if not kinds:
+            continue
+        markers.update('remaster' if kind == 'remastered' else kind for kind in kinds)
+        qualifier = re.sub(r'\b(?:at|in|version|mix|edit)\b|[()\[\]:_-]', ' ', VERSION.sub(' ', field))
+        if qualifier := ' '.join(qualifier.split()):
+            markers.add(qualifier)
+    return frozenset(markers)
+
+
+def credited_artists(chart, row, reviews):
+    card = reviews.get('recordings', {}).get(recording_key(chart, row), {})
+    return card.get('credits') or row['artists']
+
+
+def has_resolved_credits(chart, row, reviews):
+    return not row.get('unresolvedArtistCredit') or bool(
+        reviews.get('recordings', {}).get(recording_key(chart, row), {}).get('credits'))
+
+
+class ArtistIndex:
+    def __init__(self, charts, reviews):
+        self.reviews = reviews
+        self.aliases = reviews.get('artistAliases', {})
+        self.by_id = defaultdict(Counter)
+        for chart in charts.values():
+            if chart['source'] in OFFICIAL:
+                continue
+            for row in chart['rows']:
+                namespace = recording_key(chart, row).split(':', 1)[0]
+                for artist in credited_artists(chart, row, reviews):
+                    if artist.get('id'):
+                        self.by_id[namespace, artist['id']][artist['name']] += 1
+        self.names = {identity: min(names, key=lambda name: (-names[name], normalized(name), name))
+                      for identity, names in self.by_id.items()}
+        identities = defaultdict(set)
+        for (namespace, identifier), names in self.by_id.items():
+            for name in names:
+                identities[namespace, normalized(self.alias(name))].add(identifier)
+        self.ambiguous = {name for (_, name), identifiers in identities.items() if len(identifiers) > 1}
+
+    def alias(self, name):
+        exact = normalized(name)
+        return self.aliases.get(exact, self.aliases.get(lexicon_key(name), name))
+
+    def credits(self, chart, row):
+        people = {}
+        namespace = recording_key(chart, row).split(':', 1)[0]
+        for artist in credited_artists(chart, row, self.reviews):
+            source_id = artist.get('id')
+            name = self.names.get((namespace, source_id), artist['name'])
+            canonical = self.alias(name)
+            key = normalized(canonical)
+            reviewed = self.reviews.get('artists', {}).get(f'{namespace}:{source_id}')
+            if reviewed:
+                person = {'name': reviewed.get('name', canonical), 'id': reviewed['id']}
+            elif key in self.ambiguous:
+                person = {'name': name, 'id': digest('artist', key, namespace, source_id or 'unverified')}
+            else:
+                person = {'name': canonical, 'id': digest('artist', key)}
+            people[person['id']] = person
+        return list(people.values())
+
+    def key(self, chart, row):
+        credits = self.credits(chart, row)
+        names = (normalized(artist['name']) for artist in credits)
+        return normalized(row['title']), tuple(sorted(
+            name if person['id'] == digest('artist', name) else person['id']
+            for name, person in zip(names, credits)))
+
+
+def matching_provider_credits(left, right, reviews):
+    a = {normalized(credit['name']): credit.get('id') for credit in credited_artists(*left, reviews)}
+    b = {normalized(credit['name']): credit.get('id') for credit in credited_artists(*right, reviews)}
+    if a.keys() != b.keys():
+        return False
+    pairs = [(identifier, b[name]) for name, identifier in a.items() if identifier and b[name]]
+    return bool(pairs) and all(one == two for one, two in pairs)
+
+
+def compatibility(left, right, artists):
+    left_key, left_sights = left
+    right_key, right_sights = right
+    same_provider = left_key.split(':', 1)[0] == right_key.split(':', 1)[0]
+    if same_provider and {chart['source'] for chart, _ in left_sights} & {chart['source'] for chart, _ in right_sights}:
+        return 0
+    strength = 3
+    for chart, row in left_sights:
+        for other_chart, other in right_sights:
+            if artists.key(chart, row) != artists.key(other_chart, other) or variants(row) != variants(other):
+                return 0
+            isrc, other_isrc = recording_isrc(row), recording_isrc(other)
+            if isrc and other_isrc and isrc != other_isrc:
+                return 0
+            duration, other_duration = row.get('duration'), other.get('duration')
+            measured = duration and other_duration
+            if measured and abs(duration - other_duration) > 3:
+                return 0
+            same_release = (row.get('release') == other.get('release') and
+                            re.fullmatch(r'(?!0000)\d{4}-\d{2}-\d{2}', row.get('release') or ''))
+            exact_timing = measured and abs(duration - other_duration) <= 1
+            if same_provider:
+                if (not matching_provider_credits((chart, row), (other_chart, other), artists.reviews)
+                        or not same_release or not exact_timing):
+                    return 0
+            strength = min(strength, 3 if same_release and exact_timing else 2 if measured else 1)
+    return strength

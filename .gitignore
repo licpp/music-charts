@@ -1,0 +1,9 @@
+node_modules
+dist
+*.local
+.DS_Store
+
+.local/
+__pycache__/
+.venv/
+src/generated/snapshot.json

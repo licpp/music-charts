@@ -1,0 +1,40 @@
+diff --git a/packages/vite-bmplugin/src/views.test.ts b/packages/vite-bmplugin/src/views.test.ts
+index d9e52f9..a14c526 100644
+--- a/packages/vite-bmplugin/src/views.test.ts
++++ b/packages/vite-bmplugin/src/views.test.ts
+@@ -35,8 +35,9 @@ describe('viewBuildTargets', () => {
+     expect(viewBuildTargets(['harmony'])).toEqual(['chrome114'])
+   })
+ 
+-  it('dedupes and sorts the targets of several platforms', () => {
+-    expect(viewBuildTargets(['windows', 'macos', 'android'])).toEqual(['chrome105', 'chrome91', 'safari15'])
++  it('keeps the oldest target for each browser across platforms', () => {
++    expect(viewBuildTargets(['windows', 'macos', 'android', 'ios'])).toEqual(['chrome91', 'ios15', 'safari15'])
++    expect(viewBuildTargets(['windows', 'android', 'harmony', 'car'])).toEqual(['chrome66'])
+   })
+ })
+ 
+diff --git a/packages/vite-bmplugin/src/views.ts b/packages/vite-bmplugin/src/views.ts
+index afb461c..4b943d7 100644
+--- a/packages/vite-bmplugin/src/views.ts
++++ b/packages/vite-bmplugin/src/views.ts
+@@ -129,10 +129,16 @@ export async function loadViewHtml(plan: ViewBuildPlan, id: string): Promise<str
+   return readFile(entry.source, 'utf8')
+ }
+ 
+-/** Deduped and sorted esbuild targets for the manifest platforms. */
++/** Keep the oldest required version of each browser for Rolldown. */
+ export function viewBuildTargets(platforms: readonly Platform[]): string[] {
+-  const targets = new Set(platforms.map(platform => PLUGIN_VIEW_TARGETS[platform]))
+-  return [...targets].sort((left, right) => left.localeCompare(right))
++  const targets = platforms.map(platform => PLUGIN_VIEW_TARGETS[platform])
++  targets.sort((left, right) => left.localeCompare(right, 'en', {numeric: true}))
++  const browsers = new Map<string, string>()
++  for (const target of targets) {
++    const browser = target.replace(/[0-9].*$/u, '')
++    if (!browsers.has(browser)) browsers.set(browser, target)
++  }
++  return [...browsers.values()]
+ }
+ 
+ /**
