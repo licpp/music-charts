@@ -18,7 +18,16 @@ export function createListControls(target: ListTarget) {
   let loaded = 0
   let shown = true
   let session: Session | undefined
-  let lastNotice: HTMLElement | undefined
+  let lastNotice: { row: HTMLElement, status: HTMLElement } | undefined
+
+  function clearNotice() {
+    lastNotice?.row.removeAttribute('data-matching')
+    if (lastNotice) {
+      lastNotice.status.textContent = ''
+      lastNotice.status.className = 'sr-only'
+    }
+    lastNotice = undefined
+  }
 
   function syncList() {
     if (browserPreview || !shown || document.hidden || !loaded) return
@@ -33,7 +42,7 @@ export function createListControls(target: ListTarget) {
     session = undefined
     current.play?.abort()
     current.abort.abort()
-    lastNotice?.replaceChildren()
+    clearNotice()
     void view.request('listStop', { list: current.version }).catch(() => undefined)
   }
 
@@ -42,7 +51,7 @@ export function createListControls(target: ListTarget) {
     else syncList()
   }
 
-  async function play(status: HTMLElement, row: Row, origin: HTMLButtonElement) {
+  async function play(item: HTMLElement, status: HTMLElement, row: Row, origin: HTMLButtonElement) {
     if (browserPreview) {
       openSong(row, origin)
       return
@@ -52,8 +61,9 @@ export function createListControls(target: ListTarget) {
     current.play?.abort()
     const request = new AbortController()
     current.play = request
-    lastNotice?.replaceChildren()
-    lastNotice = status
+    clearNotice()
+    lastNotice = { row: item, status }
+    item.dataset.matching = ''
     status.textContent = '正在匹配…'
     try {
       await current.ready
@@ -65,7 +75,11 @@ export function createListControls(target: ListTarget) {
     } catch {
       if (!request.signal.aborted) status.textContent = '播放失败，请重试。'
     } finally {
-      if (current.play === request) current.play = undefined
+      if (current.play === request) {
+        current.play = undefined
+        item.removeAttribute('data-matching')
+        if (status.textContent && !request.signal.aborted) status.className = 'row-feedback'
+      }
     }
   }
 
@@ -76,10 +90,10 @@ export function createListControls(target: ListTarget) {
       syncList()
     },
     play,
-    choose(row: Row, origin: HTMLButtonElement) {
+    choose(row: Row, origin: HTMLButtonElement, currentArtist?: string) {
       const current = session
       const selection = current && { list: current.version, id: row.id }
-      openSong(row, origin, selection)
+      openSong(row, origin, selection, currentArtist)
     },
     pause() {
       shown = false

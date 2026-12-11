@@ -21,7 +21,10 @@ function deferredMatch() {
   return { promise, resolve }
 }
 
-function harness(match: (identity: SongIdentity, signal: AbortSignal) => SongMatch | Promise<SongMatch>) {
+function harness(
+  match: (identity: SongIdentity, signal: AbortSignal) => SongMatch | Promise<SongMatch>,
+  artistRows = [rows[2], rows[0]],
+) {
   const gesture = new AsyncLocalStorage<string>()
   const player = vi.fn()
   const matchCalls = vi.fn(match)
@@ -53,11 +56,10 @@ function harness(match: (identity: SongIdentity, signal: AbortSignal) => SongMat
   })
   const mandarin = rows
   const billboard = [{ ...rows[4], id: 'official', rank: 1 }]
-  const artist = [rows[2], rows[0]]
   const playback = listPlayback(engine.sdk, (_window, target) => {
     if (target.chart === 'mandarin') return mandarin
     if (target.chart === 'billboard') return billboard
-    if (target.artist === 'credited-artist') return artist
+    if (target.artist === 'credited-artist') return artistRows
   }, () => true)
   const manual = songActions(engine.sdk, () => true, playback.play)
   engine.sdk.views.handle('home', { ...playback.handlers, ...manual.handlers })
@@ -86,6 +88,19 @@ describe('explicit chart playback via the SDK', () => {
     expect(h.matchCalls.mock.calls[0][0]).toEqual({ title: rows[0].title, artists: ['歌手'] })
     expect(await h.play(2, '2')).toBe('missing')
     expect(h.player.mock.calls).toEqual([[{ kind: 'play', tracks: ['chosen'] }, 'user-play']])
+  })
+
+  it('keeps the current artist within the SDK credit limit for a large collaboration', async () => {
+    const credits = Array.from({ length: 61 }, (_, i) => ({ id: String(i), name: '合唱者 ' + i }))
+    credits.push({ id: 'credited-artist', name: '歌手' })
+    const collaboration = { ...rows[0], title: '合唱', artists: credits }
+    const h = harness(() => matched(video('chosen')), [collaboration])
+    await h.load(1, 1, { artist: 'credited-artist' })
+    expect(await h.play(1, collaboration.id)).toBe('played')
+    expect(h.matchCalls.mock.calls[0][0].artists).toEqual([
+      ...credits.slice(0, 47).map(credit => credit.name), '歌手',
+    ])
+    expect(collaboration.artists).toHaveLength(62)
   })
 
   it('cancels a superseded play without letting its result change the queue', async () => {

@@ -1,5 +1,5 @@
 import type { Sdk } from '@bilimusic/plugin-sdk'
-import { acceptableRelease, billboardChartKey, billboardDepth, retiredChartKey, type Snapshot } from './snapshot'
+import { acceptableRelease, billboardChartKey, billboardDepth, koreanChartKey, retiredChartKey, type Snapshot } from './snapshot'
 
 const base = 'https://licpp.github.io/music-charts/data/'
 
@@ -22,6 +22,7 @@ export async function downloadLatest(sdk: Sdk, prior?: Snapshot | null): Promise
   }
   if (prior && index.week < prior.week) return null
   if (prior && index.week === prior.week) {
+    if (prior.charts[koreanChartKey] && !index.charts[koreanChartKey]) return null
     const billboard = index.charts[billboardChartKey]
     const hasBillboard = record(billboard) && billboard.expectedRows === billboardDepth
     const completePrior = prior.charts[billboardChartKey]?.rows.length === billboardDepth

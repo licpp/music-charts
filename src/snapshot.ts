@@ -1,9 +1,15 @@
 export const billboardChartKey = 'billboard-hot-100'
 export const billboardDepth = 100
+export const koreanChartKey = 'korean'
+export const legacyCantoneseKey = 'cantonese'
+const circleDepth = 200
+const circlePage = 'https://circlechart.kr/page_chart/onoff.circle'
+const circleWeek = /^[0-9]{4}(?:0[1-9]|[1-4][0-9]|5[0-3])$/
+export const rowBatch = 40
 const billboardUrl = 'https://www.billboard.com/charts/hot-100/'
 
-export const chartKeys = ['mandarin', 'cantonese', 'english', 'japanese', 'acg', 'original',
-  billboardChartKey, 'artists'] as const
+export const chartKeys = ['mandarin', 'english', 'japanese', 'acg', 'original', billboardChartKey, 'artists'] as const
+export const legacyChartKeys = [...chartKeys, legacyCantoneseKey] as const
 export const retiredChartKey = 'billboard-global-200'
 
 export type Artist = { id: string, name: string }
@@ -30,7 +36,8 @@ export type Snapshot = {
   charts: Record<string, Chart>
   artistSongs: Record<string, Row[]>
   artistTop?: Record<string, ArtistTop>
-  sourceIssues: Record<string, { issue: string, complete: boolean, url: string }>
+  sourceIssues: Record<string, { issue: string, complete: boolean, url: string,
+    periodBegin?: string, timeKey?: string, depth?: number, observed?: number, count?: number }>
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -38,7 +45,60 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 function calendarDate(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+}
+
+export function validKoreanIssue(issue: unknown, week: string, chart: { issue?: unknown }, count: number): boolean {
+  if (!record(issue) || issue.complete !== true || !calendarDate(week) ||
+      !calendarDate(issue.issue) || !calendarDate(issue.periodBegin) ||
+      typeof issue.timeKey !== 'string' || !circleWeek.test(issue.timeKey) ||
+      issue.issue !== chart.issue || issue.depth !== circleDepth || issue.observed !== circleDepth ||
+      issue.count !== count || !Number.isInteger(count) || count < 1 || count > circleDepth) return false
+  const begin = Date.parse(issue.periodBegin)
+  const end = Date.parse(issue.issue)
+  const day = 86_400_000
+  const lag = Date.parse(week) - end
+  const [year, target] = [issue.timeKey.slice(0, 4), issue.timeKey.slice(4)]
+  return new Date(begin).getUTCDay() === 0 && end - begin === 6 * day && lag >= 0 && lag <= 7 * day &&
+    issue.url === `${circlePage}?nationGbn=T&serviceGbn=ALL&targetTime=${target}&hitYear=${year}&termGbn=week&yearTime=3`
+}
+
+export function validKoreanRows(rows: readonly Row[], previous: readonly Row[] = []): boolean {
+  const sources = new Set(previous.map(row => row.evidence?.[0]?.sourceId))
+  const ids = new Set(previous.map(row => row.id))
+  const recordings = new Set(previous.map(koreanRecording))
+  let rank = previous.at(-1)?.evidence?.[0]?.rank ?? 0
+  return rows.every(row => {
+    const evidence = row.evidence?.[0]
+    const recording = koreanRecording(row)
+    if (!row.artists?.length || row.artists.some(artist => !artist.name) || row.tiedRank !== undefined ||
+        row.evidence?.length !== 1 || !evidence || evidence.source !== koreanChartKey ||
+        evidence.family !== 'circle' || evidence.depth !== circleDepth ||
+        evidence.rank <= rank || evidence.rank > circleDepth ||
+        typeof evidence.sourceId !== 'string' || !/^[1-9][0-9]*$/.test(evidence.sourceId) ||
+        sources.has(evidence.sourceId) || ids.has(row.id) || recordings.has(recording)) return false
+    rank = evidence.rank
+    ids.add(row.id)
+    sources.add(evidence.sourceId)
+    recordings.add(recording)
+    return true
+  })
+}
+
+function koreanRecording(row: Row): string {
+  return JSON.stringify([row.title, row.artists?.[0]?.name ?? ''].map(text => text.normalize('NFKC').toLowerCase()))
+}
+
+export function compareIssues(
+  candidate: Pick<Snapshot, 'week' | 'charts' | 'artworkRevision'> & { version?: number },
+  current: Pick<Snapshot, 'week' | 'charts' | 'artworkRevision'> & { version?: number },
+): number {
+  return candidate.week.localeCompare(current.week) ||
+    Number(Object.prototype.hasOwnProperty.call(candidate.charts, koreanChartKey)) -
+      Number(Object.prototype.hasOwnProperty.call(current.charts, koreanChartKey)) ||
+    (candidate.version ?? 0) - (current.version ?? 0) ||
+    (candidate.artworkRevision ?? 0) - (current.artworkRevision ?? 0)
 }
 
 export function rankedRows(value: unknown, issues: Record<string, unknown>, offset = 0): value is Row[] {
@@ -73,7 +133,14 @@ export function acceptableRelease(value: unknown): value is Snapshot {
   if (!Object.entries(sourceIssues).every(([key, issue]) => key === retiredChartKey ||
       (record(issue) && calendarDate(issue.issue) && typeof issue.url === 'string' &&
        issue.url.startsWith('https://')))) return false
-  return chartKeys.every(key => {
+  const korean = charts[koreanChartKey]
+  if (korean !== undefined || sourceIssues[koreanChartKey] !== undefined) {
+    if (!record(korean) || typeof korean.title !== 'string' || korean.kind !== 'official' ||
+        !rankedRows(korean.rows, sourceIssues) || !validKoreanIssue(sourceIssues[koreanChartKey], value.week, korean, korean.rows.length) ||
+        !validKoreanRows(korean.rows)) return false
+  }
+  const required = korean === undefined || charts[legacyCantoneseKey] !== undefined ? legacyChartKeys : chartKeys
+  return required.every(key => {
     const chart = charts[key]
     if (!record(chart) || typeof chart.title !== 'string' || !rankedRows(chart.rows, sourceIssues)) {
       return false

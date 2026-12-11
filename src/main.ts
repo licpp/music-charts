@@ -5,11 +5,14 @@ import { payloadObject, songActions } from './song-actions'
 import { listPlayback } from './list-playback'
 import { decodeCache, encodeCache } from './cache'
 import { downloadLatest } from './feed'
-import { pagedFeed, rowBatch, type PagedIndex } from './paged-feed'
-import { retiredChartKey, type ArtistTop, type Row, type Snapshot } from './snapshot'
+import { pagedFeed, validPagedIndex, type PagedIndex } from './paged-feed'
+import packagedIndex from './generated/artist-index.json'
+import { compareIssues, koreanChartKey, legacyCantoneseKey, retiredChartKey, rowBatch, validKoreanIssue, type ArtistTop, type Row, type Snapshot } from './snapshot'
 
 const files = import.meta.glob('./generated/snapshot.json', { eager: true, import: 'default' })
-const bundled = files['./generated/snapshot.json'] as Snapshot | undefined
+const seed = validPagedIndex(packagedIndex) ? packagedIndex : undefined
+const localSnapshot = files['./generated/snapshot.json'] as Snapshot | undefined
+const bundled = localSnapshot?.preview === true ? localSnapshot : decodeCache(localSnapshot)
 
 function validKey(key: unknown, data: object): key is string {
   return typeof key === 'string' && Object.prototype.hasOwnProperty.call(data, key)
@@ -33,10 +36,12 @@ export function activate(sdk: Sdk): void {
   let lastAttempt = -Infinity
 
   function legacyCache() {
-    return cacheRead ??= snapshot
-      ? Promise.resolve(snapshot)
-      : sdk.storage.get(['latest-snapshot'], { partition: 'device' })
-        .then(([previous]) => snapshot = decodeCache(previous?.value), () => null)
+    return cacheRead ??= sdk.storage.get(['latest-snapshot'], { partition: 'device' })
+      .then(([previous]) => {
+        const cached = decodeCache(previous?.value)
+        if (cached && (!snapshot || compareIssues(cached, snapshot) > 0)) snapshot = cached
+        return snapshot
+      }, () => snapshot)
   }
 
   function legacyRefresh() {
@@ -60,22 +65,46 @@ export function activate(sdk: Sdk): void {
     return refresh
   }
 
+  function bestIssue(...issues: (Issue | null | undefined)[]): Issue | null {
+    return issues.reduce<Issue | null>((best, issue) =>
+      issue && (!best || compareIssues(issue, best) > 0) ? issue : best, null)
+  }
+
   async function getIssue(): Promise<Issue | null> {
     if (snapshot?.preview) return snapshot
-    const stored = await feed.stored()
     const indexed = feed.current()
-    if (stored) return stored
-    const cached = await legacyCache()
-    if (cached) {
-      // The older full cache is usable during the first v2 refresh.
+    // Give the packaged issue a short window to supply the first page with no storage round trip.
+    // After that, prefer a stored issue on startup, including when the device is offline.
+    const seedAge = seed ? Date.now() - Date.parse(seed.week) : Infinity
+    if (seed && seedAge < 7 * 86_400_000) {
+      void legacyCache()
+      const available = await Promise.race([feed.stored(), Promise.resolve(undefined)])
+      return bestIssue(available, snapshot, seed)
+    }
+    const [stored, cached] = await Promise.all([feed.stored(), legacyCache()])
+    const usable = bestIssue(stored, cached, seed)
+    if (usable) {
       void indexed.then(value => { if (!value) void legacyRefresh() })
-      return cached
+      return usable
     }
     return await indexed ?? await legacyRefresh()
   }
 
+  async function artistTop(data: Issue, artist: string): Promise<ArtistTop | undefined> {
+    if (!('version' in data)) return data.artistTop?.[artist]
+    try {
+      return await feed.artistPage(data, artist)
+    } catch (error) {
+      // While migrating, a packaged index may reference pages absent from an older deployment.
+      if (data !== seed) throw error
+      const current = await feed.legacy(seed.week)
+      if (!current) throw error
+      return feed.artistPage(current, artist)
+    }
+  }
+
   function listKey({ chart, artist }: Record<string, unknown>, data: Issue) {
-    if (chart !== retiredChartKey && validKey(chart, data.charts)) return 'chart:' + chart
+    if (chart !== retiredChartKey && chart !== legacyCantoneseKey && validKey(chart, data.charts)) return 'chart:' + chart
     if (typeof artist === 'string' && /^artist-[a-f0-9]{24}$/.test(artist)) return 'artist:' + artist
   }
 
@@ -93,18 +122,19 @@ export function activate(sdk: Sdk): void {
       const request = {}
       opening.set(window, request)
       try {
-        const data = await getIssue()
-        if (!data || opening.get(window) !== request) return null
         const previous = views.get(window)
-        if (previous?.data !== data) {
-          playback.reset(window)
-          views.set(window, { data, artwork: previous?.artwork ?? new Map(), loaded: new Map(), tops: new Map() })
+        const data = previous?.data ?? await getIssue()
+        if (!data || opening.get(window) !== request) return null
+        if (!previous) {
+          views.set(window, { data, artwork: new Map(), loaded: new Map(), tops: new Map() })
         }
-        const { [retiredChartKey]: _retired, ...activeCharts } = data.charts
+        const { [retiredChartKey]: _retired, [legacyCantoneseKey]: _cantonese, ...activeCharts } = data.charts
         const charts = Object.fromEntries(Object.entries(activeCharts).map(([key, chart]) =>
           [key, { title: chart.title, kind: chart.kind, issue: chart.issue ?? null,
             ...(chart.kind === 'official' && { officialUrl: data.sourceIssues[key]?.url ?? chart.officialUrl }),
-            count: chart.count ?? chart.rows.length, rows: [] }]))
+            count: chart.count ?? chart.rows.length,
+            rows: key === 'artists' ? chart.rows.slice(0, rowBatch) : [] }]))
+        if (!previous) views.get(window)!.loaded.set('chart:artists', charts.artists.rows)
         return { week: data.week, preview: data.preview, charts, artistSongs: {} }
       } finally {
         if (opening.get(window) === request) opening.delete(window)
@@ -118,6 +148,8 @@ export function activate(sdk: Sdk): void {
       if (!session || !key || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset % rowBatch) {
         throw new Error('Invalid chart request')
       }
+      const previous = session.loaded.get(key) ?? []
+      if (offset > previous.length) throw new Error('Invalid chart page offset')
       const { data } = session
       let rows: Row[]
       let total: number
@@ -125,9 +157,11 @@ export function activate(sdk: Sdk): void {
       if (key.startsWith('chart:') && validKey(chart, data.charts)) {
         const entry = data.charts[chart]
         total = entry.count ?? entry.rows.length
-        rows = 'version' in data ? await feed.chartPage(data, chart, offset) : entry.rows.slice(offset, offset + rowBatch)
+        rows = 'version' in data
+          ? await feed.chartPage(data, chart, offset, chart === koreanChartKey ? previous.slice(0, offset) : undefined)
+          : entry.rows.slice(offset, offset + rowBatch)
       } else if (typeof artist === 'string') {
-        const top = 'version' in data ? await feed.artistPage(data, artist) : data.artistTop?.[artist]
+        const top = session.tops.get(artist) ?? await artistTop(data, artist)
         const weekly = 'version' in data ? [] : data.artistSongs[artist] ?? []
         const list = top?.rows ?? weekly
         if (top) {
@@ -141,9 +175,8 @@ export function activate(sdk: Sdk): void {
         throw new Error('Invalid chart request')
       }
       if (views.get(window) !== session) throw new Error('Chart session closed')
-      const previous = session.loaded.get(key) ?? []
-      if (offset > previous.length) throw new Error('Invalid chart page offset')
-      if (offset === previous.length && rows.length) session.loaded.set(key, previous.concat(rows))
+      const loaded = session.loaded.get(key) ?? []
+      if (offset === loaded.length && rows.length) session.loaded.set(key, loaded.concat(rows))
       return { total, rows, ...(artistInfo && { artistInfo }) } as Json
     },
     async artwork(payload, window) {
@@ -183,6 +216,12 @@ export function activate(sdk: Sdk): void {
       const session = views.get(window)
       const data = session?.data
       const issues = data?.sourceIssues
+      const korean = data?.charts[koreanChartKey]
+      if (typeof url === 'string' && (source === koreanChartKey || url.startsWith('https://circlechart.kr/')) &&
+          (!data || !korean || source !== koreanChartKey || issues?.[koreanChartKey]?.url !== url ||
+            !validKoreanIssue(issues[koreanChartKey], data.week, korean, korean.count ?? korean.rows.length))) {
+        throw new Error('Unknown chart source')
+      }
       const allowed = source !== retiredChartKey && typeof url === 'string' && (
         (typeof source === 'string' && [...session?.tops.values() ?? []].some(top =>
           top.sources.some(entry => entry.source === source && entry.url === url))) ||

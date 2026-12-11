@@ -3,6 +3,10 @@ const numberedOrigins = (host: (index: number) => string, count: number) =>
 
 const imageRoutes = [
   {
+    origins: ['https://circlechart.kr'], pathPrefix: '/uploadDir/albumImg/thumb/',
+    path: /^\/uploadDir\/albumImg\/thumb\/(?:[0-9]{8}_)?[A-F0-9]{32}\.(?:jpg|png)$/,
+  },
+  {
     origins: ['https://y.gtimg.cn'], pathPrefix: '/music/photo_new/',
     path: /^\/music\/photo_new\/(?:T002R\d+x\d+M000[A-Za-z0-9]+\.(?:jpg|jpeg|png|webp)|T001R(?:150x150|300x300)M000[A-Za-z0-9]{14}\.jpg)$/,
   },

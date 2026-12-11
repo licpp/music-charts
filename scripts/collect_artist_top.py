@@ -5,12 +5,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 import json
+import re
+import unicodedata
 import sys
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from chart_data.identity import ArtistIndex, compatibility, has_resolved_credits, recording_key
+from chart_data.identity import (ARTIST_VERSION, ArtistIndex, artist_variants, has_resolved_credits,
+                                 matching_provider_credits, normalized, recording_isrc, recording_key)
 from chart_data.rankings import evidence, group_recordings, order, recording_artwork, score_sights
 from chart_data.sources import (SOURCES, artwork_url, get_json, person, qq_artwork,
                                 qq_media_signature, qq_musicu, qq_request, read_url)
@@ -118,29 +121,117 @@ def artist_history(charts, index):
     return result
 
 
-def fuse_artist(artist, frames, weekly, index):
+TRANSLATION = re.compile(r'^(.+?)\s*\(([\u3400-\u9fff\s，。！？、·]+)\)$')
+DESCRIPTION = re.compile(r'主题曲|插曲|片头曲|片尾曲|推广曲|周年|独家|合唱|独唱|纯享|试听|选段|发行|原唱|版$')
+
+
+def artist_title(frame, row):
+    title = normalized(row['title'])
+    if SOURCES[frame['source']].adapter == 'qq' and (match := TRANSLATION.fullmatch(title)):
+        original, note = match.groups()
+        if not ARTIST_VERSION.search(note) and not DESCRIPTION.search(note):
+            return original.rstrip()
+    return title
+
+
+class HotSongIdentity:
+    def __init__(self, frames, index):
+        self.index = index
+        self.observations = defaultdict(list)
+        for frame in frames:
+            for row in frame['rows']:
+                self.observations[self.key(frame, row)].append((frame, row))
+
+    def key(self, frame, row):
+        _, credits = self.index.key(frame, row)
+        return artist_title(frame, row), credits
+
+    @staticmethod
+    def compatible_metadata(left, right):
+        a, b = recording_isrc(left), recording_isrc(right)
+        one, two = left.get('duration'), right.get('duration')
+        return ((not a or not b or a == b) and artist_variants(left) == artist_variants(right)
+                and (not one or not two or abs(one - two) <= 3))
+
+    def anchor_compatible(self, left, right):
+        return all(self.compatible_metadata(a, b) for _, a in left[1] for _, b in right[1])
+
+    def precise_witness(self, key, family, row):
+        duration = row['duration']
+        # Whole-second timings alone cannot disambiguate two same-catalog IDs.
+        return duration % 1 and any(
+            SOURCES[frame['source']].family != family
+            and (runtime := other.get('duration')) and runtime % 1 and abs(runtime - duration) <= .025
+            and self.compatible_metadata(row, other)
+            for frame, other in self.observations[key])
+
+    def compare(self, left, right):
+        strength = 4
+        for frame, row in left[1]:
+            for other_frame, other in right[1]:
+                key = self.key(frame, row)
+                if key != self.key(other_frame, other) or not self.compatible_metadata(row, other):
+                    return 0
+                one, two = row.get('duration'), other.get('duration')
+                family = SOURCES[frame['source']].family
+                same_provider = left[0].split(':', 1)[0] == right[0].split(':', 1)[0]
+                media, other_media = row.get('mediaSignature'), other.get('mediaSignature')
+                same_media = same_provider and media and media == other_media
+                same_release = row.get('release') == other.get('release') and re.fullmatch(
+                    r'(?!0000)\d{4}-\d{2}-\d{2}', row.get('release') or '')
+                if not one or not two:
+                    return 0
+                if normalized(row['title']) != normalized(other['title']) and abs(one - two) > 1:
+                    return 0
+                if same_provider:
+                    if not matching_provider_credits((frame, row), (other_frame, other), self.index.reviews):
+                        return 0
+                    if not same_media and (
+                            (media and other_media) or normalized(row['title']) != normalized(other['title'])
+                            or abs(one - two) > .025 or (row.get('release') and other.get('release') and not same_release)
+                            or not self.precise_witness(key, family, row)):
+                        return 0
+                elif family == SOURCES[other_frame['source']].family:
+                    return 0
+                strength = min(strength, 4 if same_media else 3 if same_release else 2)
+        return strength
+
+
+def fuse_artist(artist, frames, weekly, index, *, audit=None):
     sources = [
         {'source': frame['listId'], 'label': frame['listLabel'], 'url': frame['url'],
          'issue': frame['issue'], 'family': SOURCES[frame['source']].family}
         for frame in frames
     ]
-    records, _ = group_recordings({frame['listId']: frame for frame in frames}, index.reviews,
-                                 index, minimum_strength=2)
+    def enriched(row, frame):
+        code = index.recording_isrcs.get(recording_key(frame, row))
+        return {**row, 'isrc': code} if code and not recording_isrc(row) else row
+
+    frames = [{**frame, 'rows': [enriched(row, frame) for row in frame['rows']]} for frame in frames]
+    identity = HotSongIdentity(frames, index)
+    records, collisions = group_recordings({frame['listId']: frame for frame in frames}, index.reviews,
+                                           index, minimum_strength=2, identity_key=identity.key,
+                                           compare=identity.compare, anchor_compatible=identity.anchor_compatible)
     by_key = defaultdict(set)
     by_title = defaultdict(set)
     for key, hot in records.items():
         for frame, row in hot:
             by_key[recording_key(frame, row)].add(key)
-            by_title[index.key(frame, row)].add(key)
+            by_title[identity.key(frame, row)].add(key)
 
     supplement = defaultdict(list)
     for frame in weekly.values():
         for row in frame['rows']:
             provider_key = recording_key(frame, row)
-            candidates = by_key.get(provider_key) or {
-                key for key in by_title[index.key(frame, row)]
-                if any(compatibility((provider_key, [(frame, row)]),
-                                     (recording_key(other, song), [(other, song)]), index) >= 2
+            exact = by_key.get(provider_key)
+            candidates = {
+                key for key in exact
+                if all(identity.compatible_metadata(row, song)
+                       for other, song in records[key] if recording_key(other, song) == provider_key)
+            } if exact else {
+                key for key in by_title[identity.key(frame, row)]
+                if all(identity.compare((provider_key, [(frame, row)]),
+                                        (recording_key(other, song), [(other, song)])) >= 2
                        for other, song in records[key])
             }
             if len(candidates) == 1:
@@ -148,7 +239,8 @@ def fuse_artist(artist, frames, weekly, index):
     candidates = []
     for key, hot in records.items():
         sightings = hot + supplement[key]
-        lead, song = min(hot, key=lambda pair: (pair[1]['rank'], pair[0]['listId'], pair[1]['id']))
+        lead, song = min(hot, key=lambda pair: (
+            artist_title(*pair) != normalized(pair[1]['title']), pair[1]['rank'], pair[0]['listId'], pair[1]['id']))
         credits = index.credits(lead, song)
         if not any(credit['id'] == artist for credit in credits):
             continue
@@ -157,19 +249,22 @@ def fuse_artist(artist, frames, weekly, index):
             seen = evidence(frame, row)
             if 'listId' in frame:
                 seen.update(source=frame['listId'], label=frame['listLabel'])
-            observations.setdefault(seen['source'], seen)
+            observations.setdefault((seen['source'], seen['sourceId']), seen)
         # Each direct family contributes at most its strongest positive rank.
         # Weekly storefront charts corroborate identity and context without
         # becoming additional artist-list votes.
         artwork = recording_artwork(sightings)
-        candidates.append({'id': key, 'title': song['title'], 'artists': credits,
+        candidates.append({'id': key, 'title': unicodedata.normalize('NFC', song['title']), 'artists': credits,
                            'score': score_sights(hot, 'cutoff'),
                            'support': len({SOURCES[frame['source']].family for frame, _ in hot}),
-                           'best': song['rank'], 'evidence': list(observations.values()),
+                           'best': min(row['rank'] for _, row in hot), 'evidence': list(observations.values()),
                            **({'durationMs': round(song['duration'] * 1000)} if song.get('duration') else {}),
                            **({'artworkUrl': artwork} if artwork else {})})
+    ranked = order(candidates)
+    if audit is not None:
+        audit.update(rawRows=sum(len(frame['rows']) for frame in frames), ranked=ranked, collisions=collisions)
     rows = [{key: value for key, value in row.items() if key not in ('score', 'support', 'best')}
-            for row in order(candidates)[:50]]
+            for row in ranked if row.get('tiedRank', row['rank']) <= 50]
     return {'sources': sources, 'rows': rows} if rows else None
 
 
@@ -209,7 +304,7 @@ def main():
     top = {artist: result for artist, sources in frames.items()
            if sources and (result := fuse_artist(artist, sources, history.get(artist, {}), index))}
     write(args.output, top)
-    complete = sum(len(detail['rows']) == 50 and len(detail['sources']) >= 2 for detail in top.values())
+    complete = sum(len(detail['rows']) >= 50 and len(detail['sources']) >= 2 for detail in top.values())
     print(f'{len(top)} artist lists, {complete} multi-source Top 50')
 
 

@@ -8,8 +8,22 @@ export type PlayResult = 'played' | 'missing' | 'limited'
 type WindowState = {
   version: number
   rows?: readonly Row[]
+  artist?: string
   tracks: Map<string, Track>
   play?: AbortController
+}
+
+// The catalog.matchExternal SDK contract accepts at most 48 credited artists.
+const matchCreditLimit = 48
+
+function matchingCredits(row: Row, artist?: string) {
+  const credits = row.artists ?? []
+  const selected = credits.slice(0, matchCreditLimit)
+  if (credits.length > matchCreditLimit && artist && !selected.some(credit => credit.id === artist)) {
+    const current = credits.find(credit => credit.id === artist)
+    if (current) selected[matchCreditLimit - 1] = current
+  }
+  return selected.map(credit => credit.name)
 }
 
 function playable(track: Track): boolean {
@@ -57,7 +71,7 @@ export function listPlayback(
         try {
           const result = await sdk.catalog.matchExternal({
             title: row.title,
-            artists: (row.artists ?? []).map(artist => artist.name),
+            artists: matchingCredits(row, state.artist),
             ...(row.durationMs && { durationMs: row.durationMs }),
           }, {}, { signal })
           signal.throwIfAborted()
@@ -117,6 +131,7 @@ export function listPlayback(
         }
         state.version = version
         state.rows = loadedRows
+        state.artist = typeof input.chart !== 'string' && typeof input.artist === 'string' ? input.artist : undefined
         return null
       },
       listStop(payload: unknown, window: string) {

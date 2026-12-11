@@ -45,9 +45,11 @@ def select_issues(snapshots, cutoff):
     return dict(sorted(chosen.items()))
 
 
-def group_recordings(charts, reviews, artists=None, *, minimum_strength=1):
+def group_recordings(charts, reviews, artists=None, *, minimum_strength=1, identity_key=None, compare=None, anchor_compatible=None):
     """Cluster exact identifiers first, then use compatible recording metadata."""
     artists = artists if artists is not None else ArtistIndex(charts, reviews)
+    identity_key = identity_key or artists.key
+    compare = compare or (lambda left, right: compatibility(left, right, artists))
     by_provider = defaultdict(list)
     for chart in charts.values():
         if chart['source'] in OFFICIAL:
@@ -81,15 +83,22 @@ def group_recordings(charts, reviews, artists=None, *, minimum_strength=1):
         identities[(anchor, '' if anchor else key)].append((key, sights))
 
     for (anchor, _), entries in identities.items():
-        choices = Counter(artists.key(chart, row) for _, sights in entries for chart, row in sights)
-        key = min(choices, key=lambda item: (-choices[item], item))
-        buckets[key].append((anchor, entries))
+        if anchor_compatible and anchor and not all(
+                anchor_compatible(left, right) for i, left in enumerate(entries) for right in entries[:i]):
+            # Conflicting catalog metadata must not be bridged by a shared review or code.
+            entries_by_anchor = [(digest('edition', anchor, key), [(key, sights)]) for key, sights in entries]
+        else:
+            entries_by_anchor = [(anchor, entries)]
+        for identifier, group in entries_by_anchor:
+            choices = Counter(identity_key(chart, row) for _, sights in group for chart, row in sights)
+            key = min(choices, key=lambda item: (-choices[item], item))
+            buckets[key].append((identifier, group))
 
     records = {}
     collisions = []
     for (title, credits), clusters in sorted(buckets.items()):
         for strength in range(4, minimum_strength - 1, -1):
-            clusters = merge_compatible(clusters, strength, artists)
+            clusters = merge_compatible(clusters, strength, compare)
         if len(clusters) > 1:
             collisions.append({'title': title, 'artists': credits,
                                'clusters': [[key for key, _ in entries] for _, entries in clusters]})
@@ -100,7 +109,7 @@ def group_recordings(charts, reviews, artists=None, *, minimum_strength=1):
     return records, collisions
 
 
-def merge_compatible(clusters, strength, artists):
+def merge_compatible(clusters, strength, compare):
     # Ambiguous neighbors must not join two versions through a shared intermediate row.
     neighbors = [{i} for i in range(len(clusters))]
     for i, (anchor, entries) in enumerate(clusters):
@@ -108,7 +117,7 @@ def merge_compatible(clusters, strength, artists):
             other_anchor, others = clusters[j]
             if anchor and other_anchor:
                 continue
-            if all(compatibility(left, right, artists) >= strength for left in entries for right in others):
+            if all(compare(left, right) >= strength for left in entries for right in others):
                 neighbors[i].add(j)
                 neighbors[j].add(i)
     merged = []

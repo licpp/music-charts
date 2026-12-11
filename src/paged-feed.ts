@@ -1,20 +1,19 @@
 import type { Json, Sdk } from '@bilimusic/plugin-sdk'
-import { billboardChartKey, billboardDepth, chartKeys, rankedRows, type ArtistSource, type ArtistTop, type Chart, type Row, type Snapshot } from './snapshot'
+import { billboardChartKey, billboardDepth, chartKeys, compareIssues, koreanChartKey, legacyChartKeys, legacyCantoneseKey, rankedRows, rowBatch, validKoreanIssue, validKoreanRows, type ArtistSource, type ArtistTop, type Chart, type Row, type Snapshot } from './snapshot'
 
-export const rowBatch = 40
 const base = 'https://licpp.github.io/music-charts/data/'
 const hash = /^[a-f0-9]{64}\.json$/
 const artistId = /^artist-[a-f0-9]{24}$/
 const date = /^\d{4}-\d{2}-\d{2}$/
 const device = { partition: 'device' } as const
-const indexKey = 'paged-index'
+const indexKeys = ['paged-index-v3', 'paged-index'] as const
 // Leave room for the compressed snapshot kept for legacy/offline rollback.
 const partBudget = 420 * 1024
 const diskDirectory = 'paged-part-directory'
 
 type IndexedChart = Chart & { count: number, pages: string[] }
 export type PagedIndex = Pick<Snapshot, 'week' | 'preview' | 'sourceIssues' | 'artworkRevision'> & {
-  version: 2
+  version: 2 | 3
   charts: Record<string, IndexedChart>
   artistTop: { featured: Record<string, string>, groups: Record<string, string> }
 }
@@ -53,8 +52,8 @@ function artistPaths(value: unknown): value is Record<string, string> {
 }
 
 export function validPagedIndex(value: unknown): value is PagedIndex {
-  if (!record(value) || value.version !== 2 || !isDate(value.week) || value.preview !== false ||
-      !record(value.charts) || Object.keys(value.charts).length !== chartKeys.length ||
+  if (!record(value) || (value.version !== 2 && value.version !== 3) || !isDate(value.week) || value.preview !== false ||
+      !record(value.charts) || Object.keys(value.charts).length !== legacyChartKeys.length ||
       !record(value.sourceIssues) || !record(value.artistTop) ||
       !artistPaths(value.artistTop.featured) || Object.keys(value.artistTop.featured).length > rowBatch ||
       !record(value.artistTop.groups) ||
@@ -62,14 +61,22 @@ export function validPagedIndex(value: unknown): value is PagedIndex {
   const { charts, sourceIssues } = value
   if (!Object.values(sourceIssues).every(issue =>
     record(issue) && isDate(issue.issue) && https(issue.url))) return false
-  return chartKeys.every(key => {
+  const korean = own(charts, koreanChartKey) !== undefined
+  if ((korean && (value.version !== 3 || own(charts, legacyCantoneseKey) !== undefined)) ||
+      (!korean && own(sourceIssues, koreanChartKey) !== undefined)) return false
+  const keys = korean ? [...chartKeys, koreanChartKey] : legacyChartKeys
+  return keys.every(key => {
     const chart = own(charts, key)
-    const kind = key === 'artists' ? 'artists' : key === billboardChartKey ? 'official' : 'composite'
+    const kind = key === 'artists' ? 'artists' : (key === billboardChartKey || key === koreanChartKey) ? 'official' : 'composite'
     if (!record(chart) || chart.kind !== kind || typeof chart.title !== 'string' ||
         typeof chart.count !== 'number' || !Number.isSafeInteger(chart.count) || chart.count < 1 ||
         !rankedRows(chart.rows, sourceIssues) || !Array.isArray(chart.pages) || !chart.pages.every(path)) return false
-    const embedded = key === 'artists' ? Math.min(rowBatch, chart.count) : 0
+    const embedded = (key === 'artists' || key === koreanChartKey) ? Math.min(rowBatch, chart.count) : 0
     if (chart.rows.length !== embedded || chart.pages.length !== Math.ceil((chart.count - embedded) / rowBatch)) return false
+    if (new Set(chart.pages).size !== chart.pages.length) return false
+    if (key === koreanChartKey) {
+      return validKoreanIssue(sourceIssues[key], value.week as string, chart, chart.count) && validKoreanRows(chart.rows)
+    }
     if (key !== billboardChartKey) return true
     const issue = sourceIssues[key]
     const url = 'https://www.billboard.com/charts/hot-100/'
@@ -78,9 +85,26 @@ export function validPagedIndex(value: unknown): value is PagedIndex {
   })
 }
 
+function validArtistRanks(rows: readonly Row[], version: PagedIndex['version']): boolean {
+  if (version === 2) return rows.length <= 50
+  return rows.every((row, index) => {
+    const displayed = row.tiedRank ?? row.rank
+    if (displayed > 50) return false
+    if (row.tiedRank === undefined) return true
+    return displayed === row.rank
+      ? rows[index + 1]?.tiedRank === displayed
+      : rows[index - 1]?.tiedRank === displayed
+  })
+}
+
+function prefer(candidate: PagedIndex, current?: PagedIndex) {
+  return !current || compareIssues(candidate, current) >= 0
+}
+
 export function pagedFeed(sdk: Sdk) {
   let index: PagedIndex | undefined
   let refresh: Promise<PagedIndex | undefined> | undefined
+  let legacyIndex: PagedIndex | undefined
   let storedIndex: Promise<PagedIndex | undefined> | undefined
   let diskWrite = Promise.resolve()
   let diskParts: Promise<Map<string, number>> | undefined
@@ -103,35 +127,48 @@ export function pagedFeed(sdk: Sdk) {
   }
 
   function stored() {
-    return index ? Promise.resolve(index) : storedIndex ??= read(indexKey).then(value => {
-      if (validPagedIndex(value)) index ??= value
+    return index ? Promise.resolve(index) : storedIndex ??= sdk.storage.get([...indexKeys], device).then(entries => {
+      for (const { value } of entries) {
+        if (!validPagedIndex(value)) continue
+        if (prefer(value, index)) index = value
+        if (value.version === 2 && prefer(value, legacyIndex)) legacyIndex = value
+      }
       return index
     }, () => undefined)
   }
 
-  async function current() {
-    await stored()
-    if (refresh) return index ?? refresh
-    if (Date.now() - lastAttempt < 300_000) return index
-    lastAttempt = Date.now()
-    return revalidate()
+  async function requestIndex(version: PagedIndex['version']) {
+    try {
+      const value = await get(`latest-v${version}.json`)
+      if (validPagedIndex(value) && value.version === version) return value
+    } catch {
+      // The deployment may expose an older index or be offline.
+    }
   }
 
-  function revalidate() {
+  async function legacy(week: string) {
+    await stored()
+    if (legacyIndex?.week === week) return legacyIndex
+    const value = await requestIndex(2)
+    if (value?.week === week) return value
+  }
+
+  function current() {
+    if (refresh) return refresh
+    if (Date.now() - lastAttempt < 300_000) return Promise.resolve(index)
+    lastAttempt = Date.now()
     refresh = (async () => {
-      try {
-        const latest = await get('latest-v2.json')
-        if (validPagedIndex(latest) && (!index || latest.week > index.week ||
-            (latest.week === index.week && (latest.artworkRevision ?? 0) >= (index.artworkRevision ?? 0)))) {
-          index = latest
-          void write(indexKey, latest)
-        }
-      } catch {
-        // A stored index remains usable offline.
+      const previous = stored()
+      const latest = await requestIndex(3) ?? await requestIndex(2)
+      await previous
+      if (latest?.version === 2 && prefer(latest, legacyIndex)) legacyIndex = latest
+      if (latest && prefer(latest, index)) {
+        index = latest
+        void write(indexKeys[latest.version === 3 ? 0 : 1], latest)
       }
       return index
     })().finally(() => { refresh = undefined })
-    return Promise.resolve(index ?? refresh)
+    return refresh
   }
 
   function remember(file: string, value: unknown) {
@@ -161,11 +198,11 @@ export function pagedFeed(sdk: Sdk) {
     }).catch(() => undefined)
   }
 
-  function part<T>(file: string, parse: (value: unknown) => T | undefined): Promise<T> {
-    const existing = parts.get(file)
+  function part<T>(file: string, parse: (value: unknown) => T | undefined, cacheKey = file): Promise<T> {
+    const existing = parts.get(cacheKey)
     if (existing) {
-      parts.delete(file)
-      parts.set(file, existing)
+      parts.delete(cacheKey)
+      parts.set(cacheKey, existing)
       return existing as Promise<T>
     }
     const pending = (async () => {
@@ -178,16 +215,17 @@ export function pagedFeed(sdk: Sdk) {
       remember(file, value)
       return result
     })()
-    parts.set(file, pending)
-    void pending.catch(() => { if (parts.get(file) === pending) parts.delete(file) })
+    parts.set(cacheKey, pending)
+    void pending.catch(() => { if (parts.get(cacheKey) === pending) parts.delete(cacheKey) })
     while (parts.size > 96) parts.delete(parts.keys().next().value!)
     return pending
   }
 
-  function chartPage(issue: PagedIndex, key: string, offset: number): Promise<Row[]> {
+  function chartPage(issue: PagedIndex, key: string, offset: number, previous: readonly Row[] = []): Promise<Row[]> {
     const chart = own(issue.charts, key)
     if (!chart || offset >= chart.count) return Promise.resolve([])
     if (offset === 0 && chart.rows.length) return Promise.resolve(chart.rows)
+    if (key === koreanChartKey && previous.length !== offset) return Promise.reject(new Error('Invalid chart page offset'))
     const file = chart.pages[(offset - chart.rows.length) / rowBatch]
     return part(file, value => {
       if (!record(value) || value.week !== issue.week || value.key !== key || value.offset !== offset ||
@@ -196,8 +234,9 @@ export function pagedFeed(sdk: Sdk) {
       if (key === billboardChartKey && !value.rows.every(row =>
         row.artists?.length && row.evidence?.length === 1 && row.evidence[0].source === key &&
         row.evidence[0].rank === row.rank && row.evidence[0].depth === billboardDepth)) return
+      if (key === koreanChartKey && !validKoreanRows(value.rows, previous)) return
       return value.rows
-    })
+    }, `chart/${issue.week}/${key}/${offset}/${file}`)
   }
 
   async function artistPage(issue: PagedIndex, key: string): Promise<ArtistTop | undefined> {
@@ -217,7 +256,7 @@ export function pagedFeed(sdk: Sdk) {
     return part(file, value => {
       if (!record(value) || value.week !== issue.week || value.key !== key ||
           !Array.isArray(value.sources) || !value.sources.length || !record(value.evidenceSources) ||
-          !Array.isArray(value.rows) || !value.rows.length || value.rows.length > 50) return
+          !Array.isArray(value.rows) || !value.rows.length) return
       const metadata = new Map<string, ArtistSource>()
       for (const [source, entry] of Object.entries(value.evidenceSources)) {
         if (!record(entry) || entry.source !== source || typeof entry.label !== 'string' ||
@@ -249,12 +288,11 @@ export function pagedFeed(sdk: Sdk) {
         if (!evidence.some(entry => direct.has(entry.source))) return
         rows.push({ ...fields, evidence })
       }
-      if (!rankedRows(rows, Object.fromEntries(metadata)) ||
+      if (!rankedRows(rows, Object.fromEntries(metadata)) || !validArtistRanks(rows, issue.version) ||
           !rows.every(row => row.artists?.some(artist => artist.id === key))) return
       return { sources, rows }
-
-    })
+    }, `artist-v${issue.version}/${file}`)
   }
 
-  return { current, stored, chartPage, artistPage }
+  return { current, stored, legacy, chartPage, artistPage }
 }

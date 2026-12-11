@@ -87,6 +87,7 @@ def get_json(url, *, referer=None):
 
 
 ARTWORK_PATHS = {
+    'circlechart.kr': r'/uploadDir/albumImg/thumb/(?:[0-9]{8}_)?[A-F0-9]{32}\.(?:jpg|png)',
     **{f'is{i}-ssl.mzstatic.com': r'/image/thumb/.+' for i in range(1, 6)},
     **{f'p{i}.music.126.net': r'/[A-Za-z0-9_-]+={0,2}/[0-9]+\.(?:jpg|jpeg|png|webp)' for i in range(1, 5)},
     'y.gtimg.cn': r'/music/photo_new/(?:T002R\d+x\d+M000[A-Za-z0-9]+\.(?:jpg|jpeg|png|webp)|T001R(?:150x150|300x300)M000[A-Za-z0-9]{14}\.jpg)',

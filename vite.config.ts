@@ -9,7 +9,7 @@ export default defineConfig(({ command }) => ({
     {
       name: 'music-charts-local-preview',
       configureServer(server) {
-        const preview = resolve(server.config.root, '.local/current-preview.json')
+        const preview = resolve(server.config.root, process.env.MUSIC_CHARTS_PREVIEW ?? '.local/current-preview.json')
         server.middlewares.use('/preview.json', (_request, response, next) => {
           if (existsSync(preview)) {
             response.setHeader('Content-Type', 'application/json; charset=utf-8')

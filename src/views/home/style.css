@@ -298,12 +298,6 @@ h2 {
   line-height: 1.55;
 }
 
-div.credits {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 .5rem;
-}
-
 .credits > * { min-inline-size: 0; }
 
 .artist-link {
@@ -363,8 +357,6 @@ div.credits {
   transform: translateY(-20%) rotate(45deg);
 }
 .details-toggle[aria-expanded="true"] .chevron { transform: translateY(20%) rotate(225deg); }
-.artist-source { color: var(--muted); font-size: .875rem; }
-.artist-source:empty { display: none; }
 
 .evidence {
   display: grid;
@@ -597,12 +589,6 @@ div.credits {
   .part { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
 
-.row-feedback {
-  color: var(--muted);
-  font-size: .75rem;
-}
-.row-feedback:empty { display: none; }
-
 .song-row .rank { position: relative; }
 .song-row .rank::after {
   content: '▶';
@@ -619,3 +605,112 @@ div.credits {
   .song-row:hover .rank > span:not(.sr-only) { visibility: hidden; }
   .song-row:hover .rank::after { visibility: visible; }
 }
+
+div.credits {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 0 .35rem;
+}
+
+.credits > span, .credits > .artist-link {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+div.credits:has(.more-credits) { column-gap: .25rem; }
+.credits > :first-child { flex-shrink: 0; max-inline-size: 61%; }
+.credits > :only-child { max-inline-size: 100%; }
+.more-credits {
+  flex: none;
+  min-block-size: 1.5rem;
+  padding-inline: .1rem;
+  font-size: .75rem;
+}
+
+.credits-list {
+  display: grid;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.credits-list li { min-inline-size: 0; padding-inline: .25rem; }
+.credits-list .artist-link { min-block-size: 44px; max-inline-size: 100%; }
+.credits-list li + li { border-block-start: 1px solid color-mix(in srgb, var(--muted) 17%, transparent); }
+
+.skeleton .rank-row {
+  cursor: default;
+  background: transparent;
+}
+.skeleton-cover, .skeleton-rank, .skeleton-copy::before, .skeleton-copy::after {
+  display: block;
+  border-radius: .25rem;
+  background: var(--surface);
+}
+.skeleton-cover { inline-size: 100%; aspect-ratio: 1; }
+.skeleton-rank { inline-size: .9rem; block-size: .875rem; }
+.skeleton-copy::before, .skeleton-copy::after { content: ""; block-size: .7rem; }
+.skeleton-copy::before { inline-size: min(64%, 10rem); margin-block-end: .45rem; }
+.skeleton-copy::after { inline-size: min(43%, 6rem); }
+.skeleton .skeleton-featured {
+  grid-template-columns: minmax(2.25rem, max-content) clamp(3.65rem, 13vw, 6rem) minmax(0, 1fr) auto;
+  padding-block: .55rem;
+  margin-block-end: .25rem;
+  border: 0;
+}
+@media (max-width: 34rem) {
+  .skeleton .skeleton-featured {
+    grid-template-columns: minmax(1.6rem, max-content) clamp(3rem, 14vw, 3.65rem) minmax(0, 1fr) auto;
+  }
+}
+
+.load-more { position: relative; padding-inline-end: 1.45rem; }
+.load-more.loading::after, .song-row[data-matching] .rank::after {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(50% - .425rem);
+  inline-size: .85rem;
+  block-size: .85rem;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-inline-end-color: currentColor;
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+  visibility: visible;
+}
+.load-more.loading::after { inset-inline-end: .2rem; }
+.song-row[data-matching] .rank > span:not(.sr-only) { visibility: hidden; }
+
+@keyframes spin {
+  from { transform: rotate(0); }
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .load-more.loading::after, .song-row[data-matching] .rank::after { animation: none; transform: none; }
+}
+
+.row-feedback {
+  position: fixed;
+  z-index: 1;
+  inset-inline: max(.75rem, calc((100% - 30rem) / 2));
+  inset-block-end: max(.75rem, env(safe-area-inset-bottom));
+  padding: .65rem .85rem;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: .45rem;
+  pointer-events: none;
+  font-size: .8125rem;
+}
+
+.song-dialog > .dialog-status {
+  flex: none;
+  block-size: 2.45rem;
+  color: var(--muted);
+  overflow: auto;
+}
+.dialog-heading > div { min-inline-size: 0; }
+.dialog-heading .credits { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

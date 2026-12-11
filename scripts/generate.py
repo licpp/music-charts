@@ -4,6 +4,7 @@ from datetime import date
 import json
 from pathlib import Path
 
+from chart_data.circle import attach
 from chart_data.identity import load_artist_aliases, load_artist_profiles
 from chart_data.rankings import build_snapshot, COMPOSITES
 from chart_data.sources import OFFICIAL
@@ -51,7 +52,10 @@ def publication_failures(snapshot, audit, release):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--week', required=True, type=date.fromisoformat)
+    parser.add_argument('--week', type=date.fromisoformat)
+    parser.add_argument('--base-snapshot', type=Path, help='Reuse the verified weekly charts and legacy artist rollups')
+    parser.add_argument('--circle-archive', type=Path)
+    parser.add_argument('--circle-reviews', type=Path, default=Path('reviews/circle-recordings.json'))
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--audit', required=True, type=Path)
     parser.add_argument('--reviews', type=Path)
@@ -60,8 +64,21 @@ def main():
     parser.add_argument('--previous', type=Path)
     parser.add_argument('--catalog-audit', type=Path)
     parser.add_argument('--release', type=Path)
-    parser.add_argument('archives', nargs='+', type=Path)
+    parser.add_argument('archives', nargs='*', type=Path)
     args = parser.parse_args()
+    if args.base_snapshot:
+        if not args.circle_archive or args.week or args.archives or args.release:
+            parser.error('--base-snapshot requires --circle-archive and reuses the existing publication week and review')
+        snapshot = read(args.base_snapshot)
+        if snapshot['preview'] is not False:
+            parser.error('--base-snapshot requires a verified weekly snapshot')
+        chronicle = attach(snapshot, read(args.circle_archive), read(args.circle_reviews))
+        write(args.audit, chronicle)
+        write(args.output, snapshot)
+        print(f'Circle {chronicle["issue"]}: {chronicle["count"]} / {chronicle["depth"]}')
+        return
+    if not args.week or not args.archives or (args.release and not args.circle_archive):
+        parser.error('generation requires --week and weekly archives; publication also requires --circle-archive')
     snapshots = [json.loads(line) for path in args.archives for line in path.read_text().splitlines() if line.strip()]
     reviews = read(args.reviews) if args.reviews else {}
     if args.artist_lexicon or args.artist_profiles:
@@ -75,6 +92,9 @@ def main():
             reviews.setdefault('catalog', {}).setdefault(key, {}).update(observations)
     snapshot, audit = build_snapshot(snapshots, args.week, reviews,
                                     previous=read(args.previous) if args.previous else None)
+    if args.circle_archive:
+        audit['circle'] = attach(snapshot, read(args.circle_archive), read(args.circle_reviews))
+        audit['counts']['korean'] = audit['circle']['count']
     official_failures = [f'{snapshot["charts"][key]["title"]}: a complete {depth}-row issue is required'
                          for key, depth in OFFICIAL.items() if audit['counts'][key] != depth]
     failures = official_failures + publication_failures(snapshot, audit, read(args.release) if args.release else {})

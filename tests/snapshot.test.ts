@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { Sdk } from '@bilimusic/plugin-sdk'
 import { artworkCandidates, artworkPermissions, safeArtworkUrl } from '../src/artwork'
 import { downloadLatest } from '../src/feed'
-import { pagedFeed } from '../src/paged-feed'
+import { pagedFeed, validPagedIndex } from '../src/paged-feed'
 import { decodeCache, encodeCache } from '../src/cache'
-import { acceptableRelease, billboardChartKey, chartKeys, type Chart, type Evidence, type Snapshot } from '../src/snapshot'
+import { acceptableRelease, billboardChartKey, compareIssues, koreanChartKey, legacyChartKeys, type Chart, type Evidence, type Snapshot } from '../src/snapshot'
 
 const artworkUrl = 'https://y.gtimg.cn/music/photo_new/T002R300x300M000000ABCD1234xyz.jpg'
 const billboardArtwork = 'https://charts-static.billboard.com/img/1994/12/mariah-carey-qmg-alliwantforchristmasisyou-7ve-180x180.jpg'
@@ -21,7 +21,7 @@ function release(legacy = false): Snapshot {
   const rowEvidence = (key: string, rank: number): Evidence[] => [
     { source: key, rank, label: key, url: catalogUrl, issue: week, depth: 100, sourceId: String(rank), family: key },
   ]
-  for (const key of chartKeys) {
+  for (const key of legacyChartKeys) {
     sourceIssues[key] = { issue: week, complete: true, url: catalogUrl }
     if (key === billboardChartKey) continue
     charts[key] = key === 'artists' ? {
@@ -195,6 +195,7 @@ describe('artwork transport', () => {
   it.each([
     artworkUrl,
     billboardArtwork,
+    'https://circlechart.kr/uploadDir/albumImg/thumb/20260805_8B1F3B478D02E0FE3B21EEECB374E6DF.jpg',
     'https://p4.music.126.net/a_-Z/109951166666666666.jpg?param=300y300',
     'https://p2.music.126.net/pvktHNC7hTN_2dKL7Is0kw==/109951174237859282.jpg?param=480y480',
     'https://p1.music.126.net/abc_12-=/109951160000000000.jpg',
@@ -216,6 +217,7 @@ describe('artwork transport', () => {
     'https://y.gtimg.cn.other.example/music/photo_new/T002R300x300M000abc.jpg',
     'https://www.billboard-japan.com/scale/rankinfo/../../other.jpg',
     'https://charts-static.billboard.com/img/1994/12/cover.svg',
+    'https://circlechart.kr/uploadDir/albumImg/8B1F3B478D02E0FE3B21EEECB374E6DF.jpg',
     'https://charts-static.billboard.com/other/1994/12/cover-180x180.jpg',
     'https://is5-ssl.mzstatic.com/image/thumb/%2e%2e/other.jpg',
     'https://username@is5-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg',
@@ -229,6 +231,12 @@ describe('artwork transport', () => {
   it('scopes Kugou artwork permission to GET on stdmusic', () => {
     expect(artworkPermissions.filter(rule => rule.origin.includes('kugou'))).toEqual([
       { origin: 'https://imgessl.kugou.com', pathPrefix: '/stdmusic/', methods: ['GET'] },
+    ])
+  })
+
+  it('scopes Circle artwork permission to GET on the official thumbnail path', () => {
+    expect(artworkPermissions.filter(rule => rule.origin.includes('circlechart'))).toEqual([
+      { origin: 'https://circlechart.kr', pathPrefix: '/uploadDir/albumImg/thumb/', methods: ['GET'] },
     ])
   })
 
@@ -278,16 +286,121 @@ describe('paged feed', () => {
     return { feed: pagedFeed(sdk), disk, requests }
   }
 
+  function circleFixture() {
+    const { index, files } = fixture()
+    const { cantonese: _cantonese, ...charts } = index.charts
+    const issue = '2026-12-05'
+    const url = 'https://circlechart.kr/page_chart/onoff.circle?nationGbn=T&serviceGbn=ALL&targetTime=49&hitYear=2026&termGbn=week&yearTime=3'
+    const rows = Array.from({ length: 41 }, (_, i) => ({
+      id: 'circle-' + i, title: '곡 ' + i, rank: i + 1, artists: [{ id: 'credit', name: '가수' }],
+      evidence: [{ source: koreanChartKey, label: 'Circle Digital Chart', family: 'circle',
+        sourceId: String(i + 1), rank: i + 2, depth: 200, issue, url }],
+    }))
+    const file = 'f'.repeat(64) + '.json'
+    const latest = { ...index, version: 3 as const, charts: { ...charts,
+      [koreanChartKey]: { title: '韩语榜', kind: 'official' as const, issue, count: 41, rows: rows.slice(0, 40), pages: [file] },
+    }, sourceIssues: { ...index.sourceIssues,
+      [koreanChartKey]: { issue, complete: true, url, depth: 200, observed: 200, count: 41,
+        timeKey: '202649', periodBegin: '2026-11-29' },
+    } }
+    files.set('latest-v3.json', latest)
+    return { index, latest, files, file, rows }
+  }
+
+  it('retains the Korean v3 seed over all same-week legacy data shapes', async () => {
+    const { index, latest, files } = circleFixture()
+    expect(validPagedIndex(latest)).toBe(true)
+    expect(validPagedIndex(index)).toBe(true)
+    expect(validPagedIndex({ ...index, version: 3 })).toBe(true)
+    expect(compareIssues(latest, release())).toBeGreaterThan(0)
+    expect(compareIssues(latest, { ...index, artworkRevision: 99 })).toBeGreaterThan(0)
+    expect(compareIssues(latest, { ...index, version: 3 })).toBeGreaterThan(0)
+    expect(compareIssues(latest, { ...index, week: '2026-12-19' })).toBeLessThan(0)
+    const disk = new Map<string, unknown>([['paged-index', index], ['paged-index-v3', latest]])
+    files.delete('latest-v3.json')
+    expect(await client(files, disk).feed.current()).toBe(latest)
+    expect(decodeCache(encodeCache(release()))).toEqual(release())
+  })
+
+  it('validates the Circle source URL, period, observed depth and v3 layout', () => {
+    const { latest } = circleFixture()
+    const { korean, ...charts } = latest.charts
+    expect(validPagedIndex({ ...latest, charts })).toBe(false)
+    expect(validPagedIndex({ ...latest, version: 2 })).toBe(false)
+    expect(validPagedIndex({ ...latest, week: '2026-12-13' })).toBe(false)
+    expect(validPagedIndex({ ...latest, week: '2026-12-04' })).toBe(false)
+    const issue = latest.sourceIssues.korean
+    for (const change of [{ url: issue.url + '&extra=true' }, { observed: 199 }, { count: 45 }, { periodBegin:'2026-11-30' }]) {
+      expect(validPagedIndex({ ...latest, sourceIssues: { ...latest.sourceIssues, korean: { ...issue, ...change } } })).toBe(false)
+    }
+    expect(validPagedIndex({ ...latest, charts: { ...charts, korean: { ...korean, rows: korean.rows.slice(1) } } })).toBe(false)
+  })
+
+  it('rejects a repeated Korean recording or source rank across the next page and can retry', async () => {
+    const { file, latest, files, rows } = circleFixture()
+    const { feed, requests } = client(files)
+    const first = await feed.chartPage(latest, koreanChartKey, 0)
+    expect(first).toHaveLength(40)
+    expect(requests).toEqual([])
+    const page = { week: latest.week, offset: 40, key: koreanChartKey, rows: rows.slice(40) }
+    const repeated = { ...rows[40], id: rows[0].id, evidence: [{ ...rows[40].evidence[0], rank: 41 }] }
+    files.set('pages/' + file, { ...page, rows: [repeated] })
+    await expect(feed.chartPage(latest, koreanChartKey, 40, first)).rejects.toThrow('Invalid chart page')
+    files.set('pages/' + file, page)
+    expect(await feed.chartPage(latest, koreanChartKey, 40, first)).toEqual(rows.slice(40))
+  })
+
   it('loads the default artist rows from the index and downloads only the requested chart page', async () => {
     const { files, index } = fixture()
     const { feed, requests } = client(files)
     const issue = (await feed.current())!
     expect(await feed.chartPage(issue, 'artists', 0)).toEqual(index.charts.artists.rows)
-    expect(requests).toEqual(['latest-v2.json'])
+    expect(requests).toEqual(['latest-v3.json', 'latest-v2.json'])
     const pending = feed.chartPage(issue, billboardChartKey, 40)
     expect(feed.chartPage(issue, billboardChartKey, 40)).toBe(pending)
     expect((await pending).map(row => row.rank)).toEqual(Array.from({ length: 40 }, (_, i) => i + 41))
-    expect(requests).toEqual(['latest-v2.json', 'pages/' + index.charts[billboardChartKey].pages[1]])
+    expect(requests).toEqual(['latest-v3.json', 'latest-v2.json', 'pages/' + index.charts[billboardChartKey].pages[1]])
+  })
+
+  it('reads a v3 artist page through tied rank 50 while preserving the v2 device cache', async () => {
+    const { index, files } = fixture()
+    const artist = 'artist-' + 'a'.repeat(24)
+    const v2File = 'b'.repeat(64) + '.json'
+    const v3File = 'c'.repeat(64) + '.json'
+    const old = { ...index, artistTop: { featured: { [artist]: v2File }, groups: {} } }
+    const updated = { ...old, version: 3, artistTop: { featured: { [artist]: v3File }, groups: {} } }
+    const provider = 'netease-artist-123'
+    const rows = Array.from({ length: 52 }, (_, index) => ({
+      rank: index + 1, id: String(index), title: '歌曲 ' + index,
+      artists: [{ name: '歌手', id: artist }], sightings: [[provider, 1, 50, String(index)]],
+      ...(index >= 49 && { tiedRank: 50 }),
+    }))
+    const page = {
+      week: index.week, key: artist, sources: [provider], rows,
+      evidenceSources: { [provider]: { source: provider, label: '网易云', family: 'netease',
+        url: 'https://example.org/artist', issue: index.week } },
+    }
+    files.set('pages/' + v2File, { ...page, rows: rows.slice(0, 50) })
+    files.set('pages/' + v3File, page)
+    files.set('latest-v3.json', updated)
+    const disk = new Map<string, unknown>([['paged-index', old]])
+    const { feed, requests } = client(files, disk)
+    const cached = (await feed.stored())!
+    const latest = (await feed.current())!
+    expect(requests).toEqual(['latest-v3.json'])
+    expect(disk.get('paged-index')).toBe(old)
+    expect(disk.get('paged-index-v3')).toBe(updated)
+    expect((await feed.artistPage(cached, artist))?.rows).toHaveLength(50)
+    const detail = (await feed.artistPage(latest, artist))!
+    expect(detail.rows.slice(40).map(row => [row.rank, row.tiedRank ?? row.rank]).slice(-3))
+      .toEqual([[50, 50], [51, 50], [52, 50]])
+
+    const invalid = { ...page, rows: [...rows, { ...rows[51], id: 'next', rank: 53, tiedRank: undefined }] }
+    const badFile = 'd'.repeat(64) + '.json'
+    files.set('pages/' + badFile, invalid)
+    const bad = { ...latest, artistTop: { featured: { [artist]: badFile }, groups: {} } }
+    await expect(feed.artistPage(bad, artist)).rejects.toThrow('Invalid chart page')
+    await expect(feed.artistPage({ ...latest, version: 2 }, artist)).rejects.toThrow('Invalid chart page')
   })
 
   it('uses the prior index and browsed pages offline, isolates bad pages, and retries a failed part', async () => {

@@ -17,6 +17,7 @@ from scripts.collect_artist_top import fuse_artist
 from scripts.enrich_apple import enrich, resolve_credits, track_page_credits
 from scripts.enrich_musicbrainz import match_recording
 from scripts.generate import public_snapshot
+from scripts.export_feed import artist_paths
 from chart_data.sources import OFFICIAL_URLS
 
 WEEK = date(2026, 12, 12)
@@ -195,6 +196,64 @@ class ChartTests(unittest.TestCase):
         self.assertEqual([row['title'] for row in result['rows']], ['测试歌曲', '测试歌曲 (Live)'])
         self.assertEqual({entry['source'] for entry in result['rows'][0]['evidence']},
                          {'qq-artist-id', 'netease-artist-id', 'apple-hk'})
+
+    def test_artist_alias_requires_precise_corroboration_and_preserves_all_sightings(self):
+        def hit(rank, identifier, title, artist_id, duration, **metadata):
+            return new_row(rank, identifier, title, [person('歌手', artist_id)], duration=duration, **metadata)
+
+        apple = source('apple-cn', hit(4, 'apple', 'かげ', 'apple-artist', 220.667), depth=50)
+        netease = source('netease-hot', hit(2, 'net-a', 'かけ\u3099', 'net-artist', 220.666),
+                         hit(7, 'net-b', 'かげ', 'net-artist', 220.666), depth=50)
+        qq = source('qq-hot', hit(2, 'qq', 'かげ (影子)', 'qq-artist', 220),
+                    hit(8, 'edit', 'かげ -Anime Edit- (影子)', 'qq-artist', 220),
+                    hit(9, 'language', 'かげ (English Version)', 'qq-artist', 220), depth=50)
+        frames = [apple, netease, qq]
+        for frame in frames:
+            frame.update(listId=frame['source'] + '-artist', listLabel=frame['source'], depth=50)
+        artist = digest('artist', '歌手')
+        index = ArtistIndex({}, {})
+        audit = {}
+        result = fuse_artist(artist, frames, {}, index, audit=audit)
+        merged = next(row for row in result['rows'] if row['title'] == 'かげ')
+        self.assertEqual({entry['sourceId'] for entry in merged['evidence']}, {'apple', 'net-a', 'net-b', 'qq'})
+        self.assertAlmostEqual(audit['ranked'][0]['score'], score_sights([
+            (apple, apple['rows'][0]), (netease, netease['rows'][0]), (qq, qq['rows'][0])], 'cutoff'))
+        self.assertEqual(len(result['rows']), 3)
+
+        no_witness = fuse_artist(artist, [netease, qq], {}, index)
+        self.assertEqual(len(no_witness['rows']), 5)
+        netease['rows'][0]['isrc'] = 'USAAA2600001'
+        netease['rows'][1]['isrc'] = 'USAAA2600002'
+        conflict = fuse_artist(artist, frames, {}, index)
+        for row in conflict['rows']:
+            ids = {entry['sourceId'] for entry in row['evidence']}
+            self.assertFalse({'net-a', 'net-b'} <= ids)
+        self.assertEqual(len(conflict['rows']), 6)
+
+    def test_artist_cutoff_keeps_all_rank_fifty_rows_and_exports_compatible_indices(self):
+        frames = [
+            source('qq-hot', *(track(i, str(i), f'歌曲 {i}') for i in range(1, 53)), depth=55),
+            source('netease-hot', track(50, 'net', '第二首并列'), depth=55),
+            source('apple-cn', track(50, 'apple', '第三首并列'), depth=55),
+        ]
+        for frame in frames:
+            frame.update(listId=frame['source'] + '-artist', listLabel=frame['source'])
+        artist = digest('artist', '歌手')
+        audit = {}
+        detail = fuse_artist(artist, frames, {}, ArtistIndex({}, {}), audit=audit)
+        self.assertEqual([(row['rank'], row['tiedRank']) for row in detail['rows'][49:]],
+                         [(50, 50), (51, 50), (52, 50)])
+        self.assertEqual(audit['ranked'][52]['rank'], 53)
+        self.assertNotIn('歌曲 51', {row['title'] for row in detail['rows']})
+        with TemporaryDirectory() as directory:
+            target = Path(directory)
+            for version, length in [(2, 50), (3, 52)]:
+                files = artist_paths(target, str(WEEK), {artist: detail}, {artist}, version)
+                page = json.loads((target / 'pages' / files['featured'][artist]).read_bytes())
+                self.assertEqual(len(page['rows']), length)
+            invalid = {**detail, 'rows': detail['rows'] + [audit['ranked'][52]]}
+            with self.assertRaisesRegex(ValueError, 'invalid artist rank'):
+                artist_paths(target, str(WEEK), {artist: invalid}, {artist}, 3)
 
     def test_release_and_duration_outweigh_ambiguous_runtime_only_matches(self):
         datasets = [source('apple-hk', track(id='a', duration=210, release='2026-12-01')),

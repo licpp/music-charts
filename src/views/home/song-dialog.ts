@@ -20,8 +20,12 @@ function duration(value?: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 }
 
-export function openSong(row: Row, origin: HTMLButtonElement, selection?: SongSelection) {
-  const credits = (row.artists ?? []).map(artist => artist.name)
+export function openSong(row: Row, origin: HTMLButtonElement, selection?: SongSelection, currentArtist?: string) {
+  const artists = row.artists ?? []
+  const first = artists.find(artist => artist.id === currentArtist) ?? artists[0]
+  const credits = (artists.length > 4
+    ? [first, artists.find(artist => artist !== first)].flatMap(artist => artist ? [artist.name] : [])
+    : artists.map(artist => artist.name))
   const query = [row.title, ...credits].join(' ').slice(0, 1024)
   openSearch(query, origin, row.title, credits.join('、'), selection)
 }
@@ -54,7 +58,7 @@ export function openSearch(
   const search = el('button', browserPreview ? '在 B 站搜索' : '搜索 B 站', 'action filled')
   search.type = 'submit'
   form.append(input, search)
-  const status = el('p', '', 'empty')
+  const status = el('p', '', 'dialog-status')
   status.setAttribute('role', 'status')
   const results = el('ul', '', 'video-results')
   const scroll = el('div', '', 'video-scroll')
@@ -130,13 +134,13 @@ export function openSearch(
 
     function showParts(preview: boolean) {
       void run(async () => {
+        status.textContent = '正在读取视频分 P…'
+        const parts = await request<Part[]>('songResolve', { candidate: item.candidate, preview })
+        if (!dialog.open) return
         if (expanded) {
           expanded.list.hidden = true
           expanded.control.setAttribute('aria-expanded', 'false')
         }
-        status.textContent = '正在读取视频分 P…'
-        const parts = await request<Part[]>('songResolve', { candidate: item.candidate, preview })
-        if (!dialog.open) return
         partList.replaceChildren()
         if (parts.length > 1) partList.append(el('p', '选择分 P', 'parts-label'))
         for (const part of parts) {

@@ -90,22 +90,62 @@ def recording_isrc(row):
     return code if ISRC.fullmatch(code) else None
 
 
-def variants(row):
+def variants(row, pattern=VERSION, *, trailing=False):
     # Inspect title qualifiers as well as provider version/subtitle fields.
     title = normalized(row['title'])
+    if trailing:
+        edition_title = re.sub(r'\s*\([^()]*\)$', '', title)
+    else:
+        edition_title = title
     suffixes = re.findall(r'\(([^()]*)\)|\[([^\[\]]*)\]|【([^【】]*)】', title)
     fields = [normalized(row.get('version') or ''), *(x for parts in suffixes for x in parts),
-              title.rpartition(' - ')[2] if ' - ' in title else '']
+              edition_title.rpartition(' - ')[2] if ' - ' in edition_title else '',
+              trailing_title_marker(edition_title) if trailing else '']
     markers = set()
     for field in fields:
-        kinds = VERSION.findall(field)
+        kinds = pattern.findall(field)
         if not kinds:
             continue
         markers.update('remaster' if kind == 'remastered' else kind for kind in kinds)
-        qualifier = re.sub(r'\b(?:at|in|version|mix|edit)\b|[()\[\]:_-]', ' ', VERSION.sub(' ', field))
+        qualifier = re.sub(r'\b(?:at|in|version|mix|edit)\b|[()\[\]:_-]', ' ', pattern.sub(' ', field))
         if qualifier := ' '.join(qualifier.split()):
             markers.add(qualifier)
     return frozenset(markers)
+
+
+ARTIST_VERSION = re.compile(
+    VERSION.pattern + r'|(?<![a-z])(?:(?:anime|tv|single|album|short|clean|explicit) (?:edit|size|mix|version)|'
+    r'(?:from )?the first take|(?:english|japanese|korean|chinese|mandarin|cantonese|french|spanish|'
+    r'german|italian|portuguese|thai|indonesian) (?:version|ver\.?)|'
+    r'\d{4} (?:remastering|ver\.?|version)|remastering|karaoke|explicit|clean)(?![a-z])|'
+    r'(?:英语|英文|日语|日文|韩语|韩文|中文|普通话|法语|西班牙语|伴唱|电视|动画|剪辑|现场|演奏|消音)版'
+    r'|(?:日本語|英語|韓国語|中国語)版|(?:TV|Anime)サイズ', re.I)
+LANGUAGE_QUALIFIER = re.compile(
+    r'\((english|japanese|korean|chinese|mandarin|cantonese|french|spanish|german|italian|'
+    r'portuguese|thai|indonesian)\)', re.I)
+TRAILING_VERSION = re.compile(r'(?:\s*[-–—]\s*|\s+)(' + ARTIST_VERSION.pattern + r')[- ]*$', re.I)
+
+
+def trailing_title_marker(title):
+    match = TRAILING_VERSION.search(title)
+    return match[1] if match else ''
+
+
+def artist_variants(row):
+    # Providers may put a language marker at the end of an OST description.
+    subtitle = normalized(row.get('version') or '')
+    language = re.search(r'(?:英语|英文|日语|日文|韩语|韩文|中文|普通话|国语|粤语)版$', subtitle)
+    if language and ('曲' in subtitle or 'ost' in subtitle):
+        row = {**row, 'version': language[0]}
+    title = normalized(row['title'])
+    if LANGUAGE_QUALIFIER.search(title):
+        row = {**row, 'title': LANGUAGE_QUALIFIER.sub(r'(\1 version)', title)}
+    markers = variants(row, ARTIST_VERSION, trailing=True)
+    aliases = {'from the first take': 'the first take', '英语版': 'english version',
+               '英文版': 'english version', '日语版': 'japanese version', '日文版': 'japanese version',
+               '韩语版': 'korean version', '韩文版': 'korean version',
+               '国语版': 'mandarin version', '普通话版': 'mandarin version', '粤语版': 'cantonese version'}
+    return frozenset(aliases.get(marker, marker) for marker in markers)
 
 
 def credited_artists(chart, row, reviews):
@@ -123,14 +163,19 @@ class ArtistIndex:
         self.reviews = reviews
         self.aliases = reviews.get('artistAliases', {})
         self.by_id = defaultdict(Counter)
+        isrcs = defaultdict(set)
         for chart in charts.values():
             if chart['source'] in OFFICIAL:
                 continue
             for row in chart['rows']:
-                namespace = recording_key(chart, row).split(':', 1)[0]
+                key = recording_key(chart, row)
+                if code := recording_isrc(row):
+                    isrcs[key].add(code)
+                namespace = key.split(':', 1)[0]
                 for artist in credited_artists(chart, row, reviews):
                     if artist.get('id'):
                         self.by_id[namespace, artist['id']][artist['name']] += 1
+        self.recording_isrcs = {key: next(iter(codes)) for key, codes in isrcs.items() if len(codes) == 1}
         self.names = {identity: min(names, key=lambda name: (-names[name], normalized(name), name))
                       for identity, names in self.by_id.items()}
         identities = defaultdict(set)

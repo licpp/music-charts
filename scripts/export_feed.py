@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from chart_data.circle import KEY as KOREAN, verify_release
 from chart_data.rankings import ALL_CATEGORIES
 from chart_data.sources import OFFICIAL, OFFICIAL_URLS, validate
 from scripts.generate import write
@@ -46,7 +47,7 @@ def parts_of(snapshot):
 
 def write_part(target, directory, part):
     contents = encoded(part) + b'\n'
-    if len(contents) > PART_BYTES:
+    if len(contents) >= PART_BYTES:
         raise ValueError('part exceeds preset host response limit')
     name = sha256(contents).hexdigest() + '.json'
     write(target / directory / name, part)
@@ -66,21 +67,23 @@ def pack_artist(detail):
     return {'sources': [entry['source'] for entry in detail['sources']], 'evidenceSources': sources, 'rows': rows}
 
 
-def export_paged(snapshot, target, artist_top=None):
-    week = snapshot['week']
-    charts = {}
-    for key, chart in snapshot['charts'].items():
-        rows = chart['rows']
-        pages = [
-            write_part(target, 'pages', {'week': week, 'key': key, 'offset': offset,
-                                          'rows': rows[offset:offset + PAGE_ROWS]})
-            for offset in range(PAGE_ROWS if key == 'artists' else 0, len(rows), PAGE_ROWS)
-        ]
-        charts[key] = {**chart, 'rows': rows[:PAGE_ROWS] if key == 'artists' else [],
-                       'count': len(rows), 'pages': pages}
-    featured_ids = {row['id'] for row in charts['artists']['rows']}
+def artist_paths(target, week, artist_top, featured_ids, version):
     featured, groups = {}, defaultdict(dict)
-    for key, detail in (artist_top or {}).items():
+    for key, detail in artist_top.items():
+        rows = detail['rows']
+        if not rows:
+            raise ValueError(f'{key}: empty artist page')
+        if version == 2:
+            detail = {**detail, 'rows': rows[:50]}
+        else:
+            for position, row in enumerate(rows, 1):
+                rank = row.get('tiedRank', position)
+                if (row['rank'] != position or not 1 <= rank <= min(position, 50)
+                        or (rank < position and rows[rank - 1].get('tiedRank') != rank)
+                        or (row.get('tiedRank') == position and
+                            (position == len(rows) or rows[position].get('tiedRank') != position))
+                        or (rank < position and rows[position - 2].get('tiedRank') != rank)):
+                    raise ValueError(f'{key}: invalid artist rank at row {position}')
         file = write_part(target, 'pages', {'week': week, 'key': key, **pack_artist(detail)})
         if key in featured_ids:
             featured[key] = file
@@ -88,16 +91,42 @@ def export_paged(snapshot, target, artist_top=None):
             groups[key.removeprefix('artist-')[0]][key] = file
     directory = {prefix: write_part(target, 'pages', {'week': week, 'prefix': prefix, 'artists': artists})
                  for prefix, artists in groups.items()}
-    index = {'version': 2, 'week': week, 'preview': False, 'charts': charts,
-             'artistTop': {'featured': featured, 'groups': directory},
-             'sourceIssues': snapshot['sourceIssues'], 'artworkRevision': snapshot.get('artworkRevision', 0)}
-    if len(encoded(index)) + 1 > PART_BYTES:
-        raise ValueError('paged feed index exceeds preset host response limit')
-    write(target / 'latest-v2.json', index)
+    return {'featured': featured, 'groups': directory}
+
+
+def export_paged(snapshot, target, artist_top=None):
+    week = snapshot['week']
+    charts = {}
+    for key, chart in snapshot['charts'].items():
+        rows = chart['rows']
+        embedded = PAGE_ROWS if key in ('artists', KOREAN) else 0
+        pages = [
+            write_part(target, 'pages', {'week': week, 'key': key, 'offset': offset,
+                                          'rows': rows[offset:offset + PAGE_ROWS]})
+            for offset in range(embedded, len(rows), PAGE_ROWS)
+        ]
+        charts[key] = {**chart, 'rows': rows[:embedded],
+                       'count': len(rows), 'pages': pages}
+    featured_ids = {row['id'] for row in charts['artists']['rows']}
+    indices = {}
+    for version in (2, 3):
+        excluded = KOREAN if version == 2 else 'cantonese'
+        index = {'version': version, 'week': week, 'preview': False,
+                 'charts': {key: chart for key, chart in charts.items() if key != excluded},
+                 'artistTop': artist_paths(target, week, artist_top or {}, featured_ids, version),
+                 'sourceIssues': {key: issue for key, issue in snapshot['sourceIssues'].items()
+                                  if key != KOREAN or version == 3},
+                 'artworkRevision': snapshot.get('artworkRevision', 0)}
+        if len(encoded(index)) + 1 >= PART_BYTES:
+            raise ValueError('paged feed index exceeds preset host response limit')
+        indices[version] = index
+    for version, index in indices.items():
+        write(target / f'latest-v{version}.json', index)
+    return indices[3]
 
 
 def export(snapshot, target, artist_top=None):
-    if snapshot['preview'] is not False or set(snapshot['charts']) != set(ALL_CATEGORIES):
+    if snapshot['preview'] is not False or set(snapshot['charts']) != set(ALL_CATEGORIES) | {KOREAN}:
         raise ValueError('export requires a verified complete snapshot')
     for key, depth in OFFICIAL.items():
         chart = snapshot['charts'][key]
@@ -108,16 +137,21 @@ def export(snapshot, target, artist_top=None):
                 or issue_date != issue['issue'] or issue['url'] not in (url, f'{url}{issue_date}/')
                 or not validate(key, {**chart, 'depth': depth})):
             raise ValueError(f'{key}: export requires a complete {depth}-row issue')
+    verify_release(snapshot)
+    legacy = {**snapshot, 'charts': {key: chart for key, chart in snapshot['charts'].items() if key != KOREAN},
+              'sourceIssues': {key: issue for key, issue in snapshot['sourceIssues'].items() if key != KOREAN}}
     paths = []
-    for part in parts_of(snapshot):
+    for part in parts_of(legacy):
         paths.append(write_part(target, 'parts', part))
     if not paths or len(paths) > 32:
         raise ValueError('unexpected feed part count')
-    index = {**snapshot, 'artistSongs': {}, 'parts': paths,
+    index = {**legacy, 'artistSongs': {}, 'parts': paths,
              'charts': {key: {**chart, 'expectedRows': len(chart['rows']), 'rows': []}
-                        for key, chart in snapshot['charts'].items()}}
+                        for key, chart in legacy['charts'].items()}}
+    if len(encoded(index)) + 1 >= PART_BYTES:
+        raise ValueError('legacy feed index exceeds preset host response limit')
     write(target / 'latest.json', index)
-    export_paged(snapshot, target, artist_top)
+    return export_paged(snapshot, target, artist_top)
 
 
 def main():
@@ -125,9 +159,12 @@ def main():
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('output_directory', type=Path)
     parser.add_argument('--artist-top', type=Path)
+    parser.add_argument('--seed', type=Path, help='Also write the verified paged index for the plugin bundle')
     args = parser.parse_args()
     artist_top = json.loads(args.artist_top.read_text(encoding='utf-8')) if args.artist_top else None
-    export(json.loads(args.snapshot.read_text(encoding='utf-8')), args.output_directory, artist_top)
+    index = export(json.loads(args.snapshot.read_text(encoding='utf-8')), args.output_directory, artist_top)
+    if args.seed:
+        write(args.seed, index)
 
 
 if __name__ == '__main__':
