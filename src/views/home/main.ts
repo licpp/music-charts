@@ -1,6 +1,9 @@
 import { view } from '@bilimusic/plugin-sdk/view'
 import { billboardChartKey, retiredChartKey, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
-import { browserPreview, cover, loadArtwork, stopArtwork } from './artwork'
+import { browserPreview, cover, createPageArtwork } from './artwork'
+import { button, el } from './dom'
+import { createListControls } from './list-controls'
+import { openSearch } from './song-dialog'
 import './style.css'
 
 const categories = [
@@ -55,22 +58,6 @@ function own<T>(items: Readonly<Record<string, T>>, key: string): T | undefined 
   return Object.prototype.hasOwnProperty.call(items, key) ? items[key] : undefined
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K, text = '', className = '',
-): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag)
-  element.textContent = text
-  element.className = className
-  return element
-}
-
-function button(text: string, click: () => void, className = '') {
-  const control = el('button', text, className)
-  control.type = 'button'
-  control.addEventListener('click', click)
-  return control
-}
-
 const navigation = document.querySelector<HTMLElement>('#categories .category-list')!
 const meta = document.querySelector<HTMLElement>('#week')!
 const notice = document.querySelector<HTMLElement>('#notice')!
@@ -80,6 +67,10 @@ const categoryButtons = new Map<Category, HTMLButtonElement>()
 let snapshot: Snapshot | null = null
 let category: Category = 'mandarin'
 let loading = false
+type Page = { pause(): void, resume(): void, dispose(): void }
+type ArtistPage = { section: HTMLElement, page: Page, origin: HTMLButtonElement, scroll: number }
+const artistHistory: ArtistPage[] = []
+let chartPage: Page | undefined
 const status = el('p')
 status.setAttribute('role', 'status')
 notice.append(status)
@@ -117,26 +108,24 @@ async function connectAppearance() {
 
 function updateNavigation() {
   for (const [key, control] of categoryButtons) {
-    if (key === category && artistPanel.hidden) control.setAttribute('aria-current', 'true')
+    if (key === category) control.setAttribute('aria-current', 'true')
     else control.removeAttribute('aria-current')
   }
 }
 
 function selectCategory(key: Category) {
-  const changed = key !== category
-  const wasArtist = !artistPanel.hidden
-  category = key
-  if (!changed && wasArtist) stopArtwork()
-  artistPanel.hidden = true
-  artistPanel.replaceChildren()
-  chartPanel.hidden = false
-  if (changed) {
-    renderChart()
-    window.scrollTo(0, 0)
-  } else if (wasArtist) {
-    loadArtwork(chartPanel)
+  if (key === category) {
+    while (artistHistory.length) backToResults()
+    return
   }
+  for (const entry of artistHistory.splice(0)) entry.page.dispose()
+  artistPanel.replaceChildren()
+  artistPanel.hidden = true
+  chartPanel.hidden = false
+  category = key
+  renderChart()
   updateNavigation()
+  window.scrollTo(0, 0)
 }
 
 for (const [key, name] of categories) {
@@ -147,30 +136,53 @@ for (const [key, name] of categories) {
 }
 updateNavigation()
 
+function backToResults() {
+  const entry = artistHistory.pop()
+  if (!entry) return
+  entry.page.dispose()
+  entry.section.remove()
+  const previous = artistHistory.at(-1)
+  artistPanel.hidden = !previous
+  if (previous) {
+    previous.section.hidden = false
+    previous.page.resume()
+  } else {
+    chartPanel.hidden = false
+    chartPage?.resume()
+  }
+  entry.origin.focus({ preventScroll: true })
+  window.scrollTo(0, entry.scroll)
+}
+
 function showArtist(artist: Artist, origin: HTMLButtonElement) {
   if (!snapshot) return
-  stopArtwork()
-  const previousResults = artistPanel.hidden ? null : Array.from(artistPanel.childNodes)
-  const previousScroll = window.scrollY
+  const scroll = window.scrollY
+  const previous = artistHistory.at(-1)
+  if (previous) {
+    previous.page.pause()
+    previous.section.hidden = true
+  } else {
+    chartPage?.pause()
+    chartPanel.hidden = true
+  }
+
+  const section = el('section')
   const heading = el('h2', artist.name)
-  heading.id = 'artist-title'
+  heading.id = 'artist-title-' + artistHistory.length
   heading.tabIndex = -1
-  const back = button(previousResults ? '‹ 返回上一位歌手' : '‹ 返回榜单', () => {
-    stopArtwork()
-    artistPanel.replaceChildren(...(previousResults ?? []))
-    artistPanel.hidden = !previousResults
-    chartPanel.hidden = Boolean(previousResults)
-    updateNavigation()
-    loadArtwork(previousResults ? artistPanel : chartPanel)
-    origin.focus({ preventScroll: true })
-    window.scrollTo(0, previousScroll)
-  }, 'action back')
+  section.setAttribute('aria-labelledby', heading.id)
+  const back = button(previous ? '‹ 返回上一位歌手' : '‹ 返回榜单', backToResults, 'action back')
+  const songs = own(snapshot.artistSongs, artist.id)
+  const portrait = own(snapshot.charts, 'artists')?.rows.find(row => row.id === artist.id)
+  const intro = el('header', '', 'artist-heading')
+  intro.append(cover({ urls: [portrait?.artworkUrl], initial: artist.name, artist: artist.id }), heading)
   const content = el('div')
-  artistPanel.replaceChildren(back, heading, content)
-  chartPanel.hidden = true
+  section.append(back, intro, content)
+  artistPanel.append(section)
   artistPanel.hidden = false
-  renderRows(content, { artist: artist.id }, false, own(snapshot.artistSongs, artist.id), artist.id)
-  updateNavigation()
+
+  const page = renderRows(content, { artist: artist.id }, false, songs, intro, artist.id)
+  artistHistory.push({ section, page, origin, scroll })
   window.scrollTo(0, 0)
   heading.focus({ preventScroll: true })
 }
@@ -182,9 +194,7 @@ function artistLink(artist: Artist, className: string) {
 }
 
 function hostAction(
-  label: string, action: 'search' | 'source',
-  payload: { query: string } | { source: string; url: string }, failure: string,
-  className = 'action',
+  label: string, payload: { source: string; url: string },
 ) {
   const error = el('span', '', 'action-error')
   error.setAttribute('role', 'status')
@@ -194,13 +204,13 @@ function hostAction(
     pending = true
     error.textContent = ''
     try {
-      await view.request(action, payload)
+      await view.request('source', payload)
     } catch {
-      error.textContent = failure
+      error.textContent = '原榜打开失败，请重试。'
     } finally {
       pending = false
     }
-  }, className)
+  }, 'action')
   const group = el('span', '', 'action-group')
   group.append(control, error)
   return group
@@ -221,7 +231,7 @@ function rankLabel(row: Row) {
 
 function sourceLink(label: string, source: string, url: string) {
   if (!browserPreview) {
-    return hostAction(label, 'source', { source, url }, '原榜打开失败，请重试。')
+    return hostAction(label, { source, url })
   }
   const link = el('a', label, 'action')
   link.href = url
@@ -246,12 +256,15 @@ function movementFor(delta: number) {
 
 let nextDetailsId = 0
 
-function rowDetails(row: Row) {
-  if (!row.evidence?.length) return
+function rowDetails(row: Row, choose: (origin: HTMLButtonElement) => void) {
   const body = el('ul', '', 'evidence')
   body.id = 'song-sources-' + ++nextDetailsId
   body.hidden = true
-  for (const entry of row.evidence) {
+  const choice = el('li')
+  const select = button('手选视频', () => choose(select), 'action')
+  choice.append(select)
+  body.append(choice)
+  for (const entry of row.evidence ?? []) {
     const item = el('li')
     const name = entry.label || entry.source
     const label = safeSource(entry.url) ? sourceLink(name, entry.source, entry.url) : el('span', name)
@@ -263,18 +276,22 @@ function rowDetails(row: Row) {
     }
     body.append(item)
   }
-  const control = button('详情', () => toggleDetails(Boolean(body.hidden)), 'action details-toggle')
+  const control = button('⋯', () => toggleDetails(Boolean(body.hidden)), 'action details-toggle')
   function toggleDetails(open: boolean) {
     body.hidden = !open
     control.setAttribute('aria-expanded', String(open))
   }
-  control.setAttribute('aria-label', row.title + ' 的来源名次')
+  control.title = '更多'
+  control.setAttribute('aria-label', '《' + row.title + '》的更多操作')
   control.setAttribute('aria-controls', body.id)
   toggleDetails(false)
-  return { control, body, toggleDetails }
+  return { control, body }
 }
 
-function rankItem(row: Row, isArtist: boolean, linkArtists: boolean, currentArtist?: string) {
+function rankItem(
+  row: Row, linkArtists: boolean, playback?: ReturnType<typeof createListControls>, currentArtist?: string,
+) {
+  const isArtist = !playback
   const item = el('li', '', 'rank-row')
   const position = el('span', '', 'rank')
   const number = el('span', String(row.tiedRank ?? row.rank))
@@ -286,44 +303,56 @@ function rankItem(row: Row, isArtist: boolean, linkArtists: boolean, currentArti
   }
   position.append(number, el('span', rankLabel(row), 'sr-only'))
 
-  const image = cover(row.artworkUrl, isArtist ? row.title : undefined)
+  const image = cover({
+    urls: [row.artworkUrl, ...(Array.isArray(row.artworkFallbacks) ? row.artworkFallbacks : [])],
+    initial: isArtist ? row.title : undefined,
+  })
   const primary = el('div', '', 'primary')
   const title = el('h3', '', 'track')
-  const details = isArtist ? undefined : rowDetails(row)
-  if (isArtist) {
-    title.append(artistLink({ id: row.id, name: row.title }, 'track-link'))
-  } else if (!browserPreview) {
-    const query = [row.title, ...(row.artists ?? []).map(artist => artist.name)].join(' ')
-    const search = hostAction(row.title, 'search', { query }, '搜索失败，请重试。', 'track-link')
-    search.querySelector('button')?.setAttribute('aria-label', '搜索：' + row.title)
-    title.append(search)
-  } else if (details) {
-    const disclosure = button(row.title, () => {
-      details.control.click()
-      details.control.focus()
-    }, 'track-link')
-    disclosure.setAttribute('aria-label', '来源名次：' + row.title)
-    disclosure.setAttribute('aria-controls', details.body.id)
-    title.append(disclosure)
-  } else {
-    title.textContent = row.title
+  const feedback = el('span', '', 'row-feedback')
+  feedback.setAttribute('role', 'status')
+  const details = playback && rowDetails(row, origin => playback.choose(row, origin))
+  const action = playback
+    ? button(row.title, () => { void playback.play(feedback, row, action) }, 'track-link')
+    : artistLink({ id: row.id, name: row.title }, 'track-link')
+  if (playback) {
+    item.classList.add('song-row')
+    action.title = browserPreview ? '在 B 站找歌' : '播放'
+    action.setAttribute('aria-label', action.title + ' ' + row.title)
   }
+  title.append(action)
   primary.append(title)
   if (isArtist && row.count !== undefined) {
     primary.append(el('p', row.count + ' 首上榜歌曲', 'credits'))
   } else if (row.artists?.length) {
     const credits = el('div', '', 'credits')
     for (const artist of row.artists) {
-      credits.append(linkArtists && artist.id !== currentArtist ? artistLink(artist, 'artist-link') : el('span', artist.name))
+      if (artist.id === currentArtist) {
+        credits.append(el('span', artist.name))
+      } else if (linkArtists) {
+        credits.append(artistLink(artist, 'artist-link'))
+      } else {
+        const credit = button(artist.name, () => openSearch(artist.name, credit, artist.name), 'artist-link')
+        credit.setAttribute('aria-label', '在 B 站搜索艺人：' + artist.name)
+        credits.append(credit)
+      }
     }
     primary.append(credits)
   }
+
+  if (playback) primary.append(feedback)
 
   const actions = el('div', '', 'row-actions')
   if (row.delta !== undefined) actions.append(movementFor(row.delta))
   if (details) actions.append(details.control)
   item.append(position, image, primary, actions)
   if (details) item.append(details.body)
+  item.addEventListener('click', event => {
+    const target = event.target
+    if (target instanceof Element && !target.closest('button, a, .evidence') && !window.getSelection()?.toString()) {
+      action.click()
+    }
+  })
   return item
 }
 
@@ -336,20 +365,23 @@ function rankingList(className: string, label: string) {
 }
 
 function renderChart() {
-  stopArtwork()
+  chartPage?.dispose()
+  chartPage = undefined
   const chart = snapshot && own(snapshot.charts, category)
   const title = category !== billboardChartKey && chart ? chart.title : categoryButtons.get(category)!.textContent!
   const heading = el('h2', title)
   heading.id = 'chart-title'
-  chartPanel.replaceChildren(heading)
+  const header = el('header', '', 'chart-heading')
+  header.append(heading)
+  chartPanel.replaceChildren(header)
   if (!snapshot) return
-  if (!chart || (category === billboardChartKey && chart.officialUrl && !chart.rows.length)) {
+  if (!chart || (category === billboardChartKey && chart.officialUrl && (chart.count ?? chart.rows.length) === 0)) {
     chartPanel.append(el('p', '本周暂无该分类的榜单数据。', 'empty'))
     return
   }
   const content = el('div')
   chartPanel.append(content)
-  renderRows(content, { chart: category }, chart.kind === 'artists', chart.rows)
+  chartPage = renderRows(content, { chart: category }, chart.kind === 'artists', chart.rows, header)
 }
 
 function renderRows(
@@ -357,59 +389,114 @@ function renderRows(
   target: { chart: Category } | { artist: string },
   isArtist: boolean,
   localRows: readonly Row[] = [],
+  header: HTMLElement,
   currentArtist?: string,
-) {
-  const featured = rankingList('featured', '榜单前三')
+): Page {
+  const featured = rankingList('featured', '榜首')
   const list = rankingList('ranking', '上榜条目')
-  const message = el('p', '', 'empty')
-  message.setAttribute('role', 'status')
+  const status = el('p', '', 'empty')
+  status.setAttribute('role', 'status')
+  const artwork = createPageArtwork()
+  const playback = isArtist ? undefined : createListControls(target)
+  if (playback) header.append(playback.controls)
+  if (currentArtist) artwork.add(header)
+
   let offset = 0
+  let total: number | undefined
+  let pending: AbortController | undefined
+  let failed = false
+  let active = true
   const linkArtists = !('chart' in target && target.chart === billboardChartKey)
-  let loadingRows = false
   const more = button('加载更多', () => { void nextPage() }, 'action load-more')
   more.hidden = true
-  content.append(featured, list, message, more)
+  content.append(featured, list, status, more)
+  const sentinel = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+    if (!failed && entries.some(entry => entry.isIntersecting)) void nextPage()
+  }, { rootMargin: '120px' })
+
+  function syncMore() {
+    sentinel?.unobserve(more)
+    more.hidden = !failed && (total === undefined || offset >= total)
+    if (active && !failed && !more.hidden) sentinel?.observe(more)
+  }
 
   async function nextPage() {
-    if (loadingRows) return
-    loadingRows = true
+    if (!active || pending || (total !== undefined && offset >= total)) return
+    const request = new AbortController()
+    pending = request
+    playback?.setPaging(true)
     more.setAttribute('aria-disabled', 'true')
-    message.textContent = offset === 0 ? '正在读取榜单…' : ''
+    sentinel?.unobserve(more)
+    status.textContent = offset ? '正在加载更多…' : '正在读取榜单…'
     try {
       const page = browserPreview
         ? { total: localRows.length, rows: localRows.slice(offset, offset + 40) }
-        : await view.request('rows', { ...target, offset })
+        : await view.request('rows', { ...target, offset }, { signal: request.signal })
+      if (request.signal.aborted) return
       if (!record(page) || !integer(page.total) || !validRows(page.rows) ||
-          page.total < offset + page.rows.length) {
+          page.total < offset + page.rows.length || (!page.rows.length && offset < page.total)) {
         throw new Error('Invalid chart page')
       }
-      if (!page.rows.length && offset < page.total) throw new Error('Empty chart page')
       const hadFocus = document.activeElement === more
-      const items = page.rows.map(row => rankItem(row, isArtist, linkArtists, currentArtist))
-      const featuredCount = !isArtist && 'chart' in target ? Math.max(0, 3 - offset) : 0
-      featured.append(...items.slice(0, featuredCount))
-      list.append(...items.slice(featuredCount))
-      featured.hidden = !featured.childElementCount
-      list.hidden = !list.childElementCount
-      for (const item of items) loadArtwork(item)
-      offset += page.rows.length
-      message.textContent = offset === 0 ? '本期没有上榜条目。' : ''
-      more.hidden = offset >= page.total
-      more.textContent = '加载更多'
-      if (hadFocus && items[0]) {
-        items[0].tabIndex = -1
-        items[0].focus()
+      const items = page.rows.map(row => rankItem(row, linkArtists, playback, currentArtist))
+      if (!offset && !isArtist && 'chart' in target && items.length) {
+        featured.append(items.shift()!)
+        featured.hidden = false
+        artwork.add(featured, 'preview')
       }
+      list.append(...items)
+      list.hidden = !list.childElementCount
+      for (const item of items) artwork.add(item)
+      list.start = featured.hidden ? 1 : 2
+      offset += page.rows.length
+      playback?.update(offset)
+      total = page.total
+      failed = false
+      status.textContent = offset ? '' : '本期没有上榜条目。'
+      more.textContent = '加载更多'
+      if (hadFocus) items[0]?.querySelector('button')?.focus({ preventScroll: true })
     } catch {
-      message.textContent = '榜单加载失败。'
-      more.hidden = false
-      more.textContent = '重试'
+      if (!request.signal.aborted) {
+        failed = true
+        status.textContent = '榜单加载失败。'
+        more.textContent = '重试'
+      }
     } finally {
-      loadingRows = false
-      more.removeAttribute('aria-disabled')
+      if (pending === request) {
+        pending = undefined
+        playback?.setPaging(false)
+        more.removeAttribute('aria-disabled')
+        syncMore()
+      }
     }
   }
+  function pause() {
+    active = false
+    playback?.pause()
+    sentinel?.unobserve(more)
+    pending?.abort()
+    pending = undefined
+    playback?.setPaging(false)
+    more.removeAttribute('aria-disabled')
+    if (!failed) status.textContent = ''
+  }
+
   void nextPage()
+  return {
+    pause,
+    resume() {
+      active = true
+      playback?.resume()
+      if (total === undefined && !failed) void nextPage()
+      else syncMore()
+    },
+    dispose() {
+      pause()
+      playback?.dispose()
+      sentinel?.disconnect()
+      artwork.dispose()
+    },
+  }
 }
 
 async function load(retry?: HTMLButtonElement) {
@@ -445,7 +532,7 @@ async function load(retry?: HTMLButtonElement) {
     loading = false
   }
 
-  meta.textContent = snapshot?.week ?? ''
+  meta.textContent = snapshot ? snapshot.week + ' 周榜' : ''
   status.textContent = message || '周榜已加载。'
   status.classList.toggle('sr-only', !message)
   notice.classList.toggle('has-message', Boolean(message))

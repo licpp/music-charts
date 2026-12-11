@@ -1,21 +1,15 @@
-import type { Json, Sdk } from '@bilimusic/plugin-sdk'
+import type { ArtworkRef, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { registerCommands } from 'virtual:bmplugin/commands'
-import { safeArtworkUrl } from './artwork'
+import { artworkCandidates } from './artwork'
+import { payloadObject, songActions } from './song-actions'
+import { listPlayback } from './list-playback'
 import { decodeCache, encodeCache } from './cache'
 import { downloadLatest } from './feed'
-import { chartKeys, retiredChartKey, type Snapshot } from './snapshot'
+import { retiredChartKey, type Snapshot } from './snapshot'
 
 const files = import.meta.glob('./generated/snapshot.json', { eager: true, import: 'default' })
 const bundled = files['./generated/snapshot.json'] as Snapshot | undefined
-const visibleRows = 12
 const rowBatch = 40
-
-function payloadObject(payload: unknown): Record<string, unknown> {
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-    throw new Error('Invalid chart request')
-  }
-  return payload as Record<string, unknown>
-}
 
 function validKey(key: unknown, data: object): key is string {
   return typeof key === 'string' && Object.prototype.hasOwnProperty.call(data, key)
@@ -26,7 +20,7 @@ export function activate(sdk: Sdk): void {
   let snapshot: Snapshot | null = bundled ?? null
   let refresh: Promise<Snapshot | null> | undefined
   let lastAttempt = 0
-  const views = new Map<string, Snapshot | null>()
+  const views = new Map<string, { data: Snapshot, artwork: Map<string, Promise<ArtworkRef>> }>()
 
   async function getSnapshot() {
     if (snapshot?.preview) return snapshot
@@ -58,29 +52,65 @@ export function activate(sdk: Sdk): void {
     return refresh
   }
 
+  function rowsFor(data: Snapshot, { chart, artist }: Record<string, unknown>) {
+    if (chart !== retiredChartKey && validKey(chart, data.charts)) return data.charts[chart].rows
+    if (validKey(artist, data.artistSongs)) return data.artistSongs[artist]
+  }
+
+  const hasView = (window: string) => views.has(window)
+  const playback = listPlayback(sdk, (window, target) => {
+    const data = views.get(window)?.data
+    if (data && target.chart !== 'artists') return rowsFor(data, target)
+  }, hasView)
+  const songs = songActions(sdk, hasView, playback.play)
   sdk.views.handle('home', {
+    ...songs.handlers,
+    ...playback.handlers,
     async snapshot(_payload, window) {
       const data = await getSnapshot()
-      views.set(window, data)
       if (!data) return null
+      const previous = views.get(window)
+      if (previous && previous.data !== data) playback.reset(window)
+      const artwork = previous?.artwork ?? new Map<string, Promise<ArtworkRef>>()
+      views.set(window, { data, artwork })
       const { [retiredChartKey]: _retired, ...activeCharts } = data.charts
       const charts = Object.fromEntries(Object.entries(activeCharts).map(([key, chart]) =>
-        [key, { ...chart, count: chart.rows.length, rows: [] }]))
+        [key, { ...chart, ...(chart.kind === 'official' && { officialUrl: data.sourceIssues[key]?.url ?? chart.officialUrl }),
+          count: chart.rows.length, rows: [] }]))
       return { week: data.week, preview: data.preview, charts, artistSongs: {} }
     },
     rows(payload, window) {
       const { chart, artist, offset } = payloadObject(payload)
-      const data = views.get(window)
+      const data = views.get(window)?.data
       if (!data || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
         throw new Error('Invalid chart request')
       }
-      const rows = chart !== retiredChartKey && validKey(chart, data.charts) ? data.charts[chart].rows :
-        validKey(artist, data.artistSongs) ? data.artistSongs[artist] : []
+      const rows = rowsFor(data, { chart, artist }) ?? []
       return { total: rows.length, rows: rows.slice(offset, offset + rowBatch) } as Json
     },
-    artwork(payload, window) {
-      const url = safeArtworkUrl(payloadObject(payload).url)
-      return url && views.get(window) ? sdk.views.referenceArtwork({ url }) : null
+    async artwork(payload, window) {
+      const session = views.get(window)
+      if (!session) return []
+      const { data, artwork } = session
+      const { urls, artist, size } = payloadObject(payload)
+      const portrait = typeof artist === 'string'
+        ? data.charts.artists?.rows.find(row => row.id === artist)?.artworkUrl
+        : undefined
+      const candidates = artworkCandidates(Array.isArray(urls) ? urls : [portrait],
+        size === 'preview' ? 'preview' : 'thumbnail')
+      const references = await Promise.allSettled(candidates.map(url => {
+        // Handles belong to this native view instance. Reuse them when the SDK
+        // evicts a decoded image and reacquires its proxy URL.
+        const existing = artwork.get(url)
+        if (existing) return existing
+        const reference = sdk.views.referenceArtwork({ url }).catch(error => {
+          artwork.delete(url)
+          throw error
+        })
+        artwork.set(url, reference)
+        return reference
+      }))
+      return references.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
     },
     async search(payload) {
       const { query } = payloadObject(payload)
@@ -91,29 +121,27 @@ export function activate(sdk: Sdk): void {
     },
     async source(payload, window) {
       const { source, url } = payloadObject(payload)
-      const issues = views.get(window)?.sourceIssues
-      const allowed = source !== retiredChartKey && typeof url === 'string' &&
-        issues && validKey(source, issues) && issues[source].url === url
+      const data = views.get(window)?.data
+      const issues = data?.sourceIssues
+      const allowed = source !== retiredChartKey && typeof url === 'string' && (
+        (issues && validKey(source, issues) && issues[source].url === url) ||
+        (data && validKey(source, data.charts) && data.charts[source].kind === 'official' &&
+          data.charts[source].officialUrl === url)
+      )
       if (!allowed) throw new Error('Unknown chart source')
       await sdk.workspace.open({ kind: 'external', url })
     },
   })
-  sdk.views.on('closed', ({ value }) => { views.delete(value.instance) })
-  sdk.views.on('slotVisibilityChanged', async ({ value }) => {
+  sdk.views.on('closed', ({ value }) => {
+    views.delete(value.instance)
+    songs.close(value.instance)
+    playback.reset(value.instance)
+  })
+  sdk.views.on('slotVisibilityChanged', ({ value }) => {
     if (value.id !== 'charts' || !value.visible) return
-    const current = await getSnapshot()
-    const featured = current?.charts[chartKeys[0]].rows.slice(0, visibleRows) ?? []
-    const action = { command: 'open-charts' }
-    await sdk.views.publishSlot('charts', {
-      status: featured.length ? 'ready' : 'empty',
-      message: featured.length ? undefined : '暂无周榜数据',
-      rows: featured.map(row => ({
-        id: row.id,
-        title: row.title,
-        subtitle: row.artists?.map(artist => artist.name).join('、'),
-        action,
-      })),
-      more: action,
+    return sdk.views.publishSlot('charts', {
+      title: '音乐榜', label: '周榜', description: '流行歌曲与歌手',
+      action: { command: 'open-charts' },
     })
   })
 }

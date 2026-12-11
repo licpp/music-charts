@@ -23,8 +23,11 @@ export async function downloadLatest(sdk: Sdk, prior?: Snapshot | null): Promise
   if (prior && index.week < prior.week) return null
   if (prior && index.week === prior.week) {
     const billboard = index.charts[billboardChartKey]
-    if (prior.charts[billboardChartKey]?.rows.length === billboardDepth ||
-        !record(billboard) || billboard.expectedRows !== billboardDepth) return null
+    const hasBillboard = record(billboard) && billboard.expectedRows === billboardDepth
+    const completePrior = prior.charts[billboardChartKey]?.rows.length === billboardDepth
+    const artworkUpdate = typeof index.artworkRevision === 'number' &&
+      Number.isSafeInteger(index.artworkRevision) && index.artworkRevision > (prior.artworkRevision ?? 0)
+    if (!hasBillboard || (completePrior && !artworkUpdate)) return null
   }
   const { [retiredChartKey]: _retired, ...charts } = index.charts
   if (Object.values(charts).some(chart => !record(chart) || !Array.isArray(chart.rows) || chart.rows.length > 0 ||

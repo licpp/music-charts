@@ -1,54 +1,67 @@
 import type { ArtworkRef } from '@bilimusic/plugin-sdk'
 import { createArtworkObserver, view } from '@bilimusic/plugin-sdk/view'
-import { safeArtworkUrl } from '../../artwork'
+import { artworkCandidates } from '../../artwork'
 
 export const browserPreview = import.meta.env.DEV && !('__bilimusicPluginView' in globalThis)
 
-const urls = new WeakMap<HTMLElement, string>()
-const references = new Map<string, ArtworkRef>()
-let observer: ReturnType<typeof createArtworkObserver> | undefined
+type CoverRequest = { urls: string[] } | { artist: string }
+type CoverOptions = { urls?: readonly unknown[], initial?: string, artist?: string }
+const requests = new WeakMap<Element, CoverRequest>()
 
-export function cover(value: unknown, initial?: string): HTMLElement {
+export function cover({ urls = [], initial, artist }: CoverOptions): HTMLElement {
   const target = document.createElement('span')
-  target.className = initial ? 'cover artist-cover' : 'cover'
+  target.className = initial === undefined ? 'cover' : 'cover artist-cover'
   target.setAttribute('aria-hidden', 'true')
-  if (initial) target.textContent = Array.from(initial.trim())[0] ?? ''
-  const url = safeArtworkUrl(value)
-  if (url) urls.set(target, url)
+  if (initial !== undefined) target.textContent = Array.from(initial.trim())[0] ?? '♪'
+  const candidates = artworkCandidates(urls)
+  if (candidates.length) requests.set(target, { urls: candidates })
+  else if (artist && !browserPreview) requests.set(target, { artist })
   return target
 }
 
-export function stopArtwork() {
-  observer?.disconnect()
-}
+export function createPageArtwork() {
+  const mounted = new WeakSet<Element>()
+  const previewCleanup: (() => void)[] = []
+  const observer = !browserPreview && typeof IntersectionObserver !== 'undefined'
+    ? createArtworkObserver({ rootMargin: '64px' })
+    : undefined
 
-export function loadArtwork(container: HTMLElement) {
-  if (!container.isConnected || container.closest('[hidden]')) return
-  for (const target of container.querySelectorAll<HTMLElement>('.cover')) {
-    const url = urls.get(target)
-    if (!url) continue
-    if (browserPreview) {
-      if (target.firstElementChild) continue
-      const image = new Image()
-      image.alt = ''
-      image.loading = 'lazy'
-      image.decoding = 'async'
-      image.referrerPolicy = 'no-referrer'
-      image.addEventListener('error', () => {
-        urls.delete(target)
-        image.remove()
-      }, { once: true })
-      target.append(image)
-      image.src = url
-    } else if (typeof IntersectionObserver !== 'undefined') {
-      observer ??= createArtworkObserver({ rootMargin: '64px' })
-      observer.observe(target, async signal => {
-        const existing = references.get(url)
-        if (existing) return existing
-        const ref = await view.request<ArtworkRef | null>('artwork', { url }, { signal })
-        if (ref) references.set(url, ref)
-        return ref
-      }, { size: target.closest('.featured') ? 'preview' : 'thumbnail' })
-    }
+  return {
+    add(container: HTMLElement, size: 'thumbnail' | 'preview' = 'thumbnail') {
+      for (const target of container.querySelectorAll('.cover')) {
+        const request = requests.get(target)
+        if (!request || mounted.has(target)) continue
+        if (observer) {
+          observer.observe(target, signal => view.request<ArtworkRef[]>('artwork', { ...request, size }, { signal }), { size })
+          mounted.add(target)
+        } else if (browserPreview && 'urls' in request) {
+          const urls = artworkCandidates(request.urls, size)
+          const image = new Image()
+          image.alt = ''
+          image.loading = 'lazy'
+          image.decoding = 'async'
+          image.referrerPolicy = 'no-referrer'
+          let next = 0
+          function loadNext() {
+            const url = urls[next++]
+            if (url) image.src = url
+            else image.remove()
+          }
+          image.addEventListener('error', loadNext)
+          mounted.add(target)
+          previewCleanup.push(() => {
+            image.removeEventListener('error', loadNext)
+            image.removeAttribute('src')
+            image.remove()
+          })
+          target.append(image)
+          loadNext()
+        }
+      }
+    },
+    dispose() {
+      observer?.disconnect()
+      for (const cleanup of previewCleanup.splice(0)) cleanup()
+    },
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Sdk } from '@bilimusic/plugin-sdk'
-import { artworkPermissions, safeArtworkUrl } from '../src/artwork'
+import { artworkCandidates, artworkPermissions, safeArtworkUrl } from '../src/artwork'
 import { downloadLatest } from '../src/feed'
 import { decodeCache, encodeCache } from '../src/cache'
 import { acceptableRelease, billboardChartKey, chartKeys, type Chart, type Evidence, type Snapshot } from '../src/snapshot'
@@ -112,8 +112,8 @@ describe('weekly snapshot cache', () => {
 })
 
 describe('feed transport', () => {
-  function server(dropLast: boolean, retired?: 'indexed' | 'part-only', legacy = false) {
-    const snapshot = release(legacy)
+  function server(dropLast: boolean, retired?: 'indexed' | 'part-only', legacy = false, artworkRevision?: number) {
+    const snapshot = { ...release(legacy), artworkRevision }
     snapshot.charts.mandarin.rows[0].artworkUrl = artworkUrl
     snapshot.artistSongs.artist[0].artworkUrl = artworkUrl
     const files = ['a'.repeat(64) + '.json', 'b'.repeat(64) + '.json']
@@ -168,9 +168,29 @@ describe('feed transport', () => {
     await expect(downloadLatest(server(false), release())).resolves.toBeNull()
     await expect(downloadLatest(server(false, undefined, true), release(true))).resolves.toBeNull()
   })
+
+  it('refreshes verified artwork for the already cached issue only when its revision increases', async () => {
+    const prior = release()
+    const updated = await downloadLatest(server(false, undefined, false, 1), prior)
+    expect(updated?.artworkRevision).toBe(1)
+    await expect(downloadLatest(server(false, undefined, false, 1), updated)).resolves.toBeNull()
+    await expect(downloadLatest(server(false), updated)).resolves.toBeNull()
+  })
 })
 
 describe('artwork transport', () => {
+  it('keeps artist and same-recording candidates bounded and uses compact renditions for list tiles', () => {
+    const portrait = 'https://y.gtimg.cn/music/photo_new/T001R300x300M000001BLpXF2DyJe2.jpg'
+    const album = 'https://y.gtimg.cn/music/photo_new/T002R500x500M000000TuW8h0AH2n4.jpg'
+    const backup = 'https://p1.music.126.net/Pzxy6py26NgNmhJjYMf2RQ==/109951169724216323.jpg?param=480y480'
+    expect(artworkCandidates([portrait], 'thumbnail')).toEqual([portrait.replace('300x300', '150x150')])
+    expect(artworkCandidates([album, backup, backup], 'thumbnail')).toEqual([
+      album.replace('500x500', '150x150'), backup.replace('480y480', '160y160'),
+    ])
+    expect(artworkCandidates([album, backup], 'preview')).toEqual([album, backup])
+    expect(safeArtworkUrl(portrait.replace('300x300', '900x900'))).toBeUndefined()
+  })
+
   it.each([
     artworkUrl,
     billboardArtwork,

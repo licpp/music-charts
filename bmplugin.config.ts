@@ -7,6 +7,11 @@ export default defineBmpluginConfig({
     platforms: ['macos', 'windows', 'linux', 'android', 'ios'],
     permissions: [
       'views.contribute', 'views.open',
+      { name: 'catalog.search', scope: { providers: ['bilibili'], kinds: ['video'] } },
+      { name: 'player.control', scope: { actions: ['play'] } },
+      'player.read',
+      { name: 'player.queue.write', scope: { actions: ['add'] } },
+      { name: 'library.write', required: false, scope: { actions: ['playlist.add'] } },
       {
         name: 'workspace.external', required: false,
         scope: { origins: [
@@ -26,8 +31,8 @@ export default defineBmpluginConfig({
     ],
     contributes: {
       slots: [{
-        id: 'charts', title: '音乐榜', placement: 'explore.rankings', template: 'rankedList',
-        tabLabel: '音乐榜', command: 'open-charts',
+        id: 'charts', title: '音乐榜', placement: 'explore.cards', template: 'card',
+        command: 'open-charts',
       }],
     },
   },

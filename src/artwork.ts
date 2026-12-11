@@ -4,7 +4,7 @@ const numberedOrigins = (host: (index: number) => string, count: number) =>
 const imageRoutes = [
   {
     origins: ['https://y.gtimg.cn'], pathPrefix: '/music/photo_new/',
-    path: /^\/music\/photo_new\/T002R\d+x\d+M000[A-Za-z0-9]+\.(?:jpg|jpeg|png|webp)$/,
+    path: /^\/music\/photo_new\/(?:T002R\d+x\d+M000[A-Za-z0-9]+\.(?:jpg|jpeg|png|webp)|T001R(?:150x150|300x300)M000[A-Za-z0-9]{14}\.jpg)$/,
   },
   {
     origins: numberedOrigins(index => `p${index}.music.126.net`, 4), pathPrefix: '/',
@@ -39,4 +39,25 @@ export function safeArtworkUrl(value: unknown): string | undefined {
   const [, origin, path] = match
   if (/(?:^|\/)\.{1,2}(?:\/|$)|%(?:2e|2f|5c|25)/i.test(path)) return
   if (imageRoutes.some(route => route.origins.includes(origin) && route.path.test(path))) return value
+}
+
+function thumbnail(url: string): string {
+  if (/^https:\/\/p[1-4]\.music\.126\.net\//.test(url)) {
+    return url.split('?')[0] + '?param=160y160'
+  }
+  if (url.startsWith('https://y.gtimg.cn/')) {
+    return url.replace(/(T00[12]R)\d+x\d+(?=M000)/, (_match, prefix: string) => prefix + '150x150')
+  }
+  if (url.startsWith('https://imgessl.kugou.com/')) {
+    return url.replace(/\/stdmusic\/\d+\//, '/stdmusic/150/')
+  }
+  return url
+}
+
+export function artworkCandidates(values: readonly unknown[], size: 'thumbnail' | 'preview' = 'preview'): string[] {
+  const urls = values.slice(0, 3).flatMap(value => safeArtworkUrl(value) ?? [])
+  if (size === 'preview') return [...new Set(urls)]
+  // Match the size of the list tiles so the SDK's retained budget can hold the viewport.
+  // Every fallback stays a separate, verified source for the same recording.
+  return [...new Set(urls.map(thumbnail))]
 }

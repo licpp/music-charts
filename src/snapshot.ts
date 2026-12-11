@@ -18,12 +18,13 @@ export type Availability = {
 export type Row = {
   id: string, title: string, rank: number, count?: number,
   artists?: Artist[], evidence?: Evidence[], availability?: Availability[], delta?: number,
-  tiedRank?: number, supplemental?: boolean, artworkUrl?: string
+  tiedRank?: number, supplemental?: boolean, artworkUrl?: string, artworkFallbacks?: string[]
 }
-export type Chart = { title: string, kind: 'composite' | 'official' | 'artists', rows: Row[], issue?: string, officialUrl?: string }
+export type Chart = { title: string, kind: 'composite' | 'official' | 'artists', rows: Row[], count?: number, issue?: string, officialUrl?: string }
 export type Snapshot = {
   week: string
   preview: boolean
+  artworkRevision?: number
   charts: Record<string, Chart>
   artistSongs: Record<string, Row[]>
   sourceIssues: Record<string, { issue: string, complete: boolean, url: string }>

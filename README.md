@@ -16,7 +16,7 @@ pnpm test
 pnpm build
 ```
 
-`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.1.0.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`。预览文件、原始取样和导出的数据分片均保留在忽略目录。
+`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.1.1.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`。预览文件、原始取样和导出的数据分片均保留在忽略目录。
 
 ## 采集与核对
 
@@ -44,6 +44,21 @@ mkdir -p .local
 
 可用 `scripts.check_netease_absences` 核对高位缺失。它要求曲名、署名、时长和曲库匹配，且要看到正向可播放证据才会记录为未进榜。疑似同一首已在榜的情况送回身份核对，查询失败和曲库无匹配均保留原状态。生成器通过 `--catalog-audit` 接收同一期核对结果。
 
+### 封面和歌手头像
+
+先生成榜期快照，再用同一期的选中榜源归档和生成快照时使用的身份核对输入补图。命令保留各榜顺序和榜源证据，并复用录音归并时已经确认的来源。
+
+```sh
+.venv/bin/python -m scripts.enrich_artwork \
+  .local/experience-baseline.json .local/release-selected-inputs.jsonl \
+  .local/release-recording-inputs.json .local/current-preview.json \
+  --recording-artwork .local/artwork-by-provider.json \
+  --reviewed-artwork reviews/artwork-recordings.json \
+  --cache .local/artwork-cache
+```
+
+封面补正按来源录音 ID 记录目录证据。歌手头像用已确认的网易云艺人 ID 或 QQ 歌手 MID，图片需通过域名、路径、文件大小和解码核对。命令输出覆盖量。可换一个缓存目录重新检查远端响应。
+
 ## 排序口径
 
 - 华语覆盖确认以中文演唱的录音，粤语在独立分类保留。语种来自录音证据。发行市场、艺人国籍和曲名字符只提供核对线索。
@@ -58,4 +73,4 @@ mkdir -p .local
 
 通过审核后，`scripts.export_feed` 按内容摘要生成小于 512 KiB 的不可变数据分片，最后写 `latest.json`。先上传分片，再更新个人站点的索引。客户端验证榜期、各榜行数和每位歌手的歌曲数齐全后才切换整期数据。设备缓存以榜单歌曲的引用保存重复的歌手记录，新一期加载失败时，继续使用已取得的完整一期。
 
-`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.1.0`。首次市场投稿须在 `plugins/authors/licpp.json` 登记 `{ "name": "licpp", "github": "licpp" }` 维护者。当前 Vite CLI 从 `package.json` 读取作者名，维护者字段需随投稿一起补入。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。
+`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.1.1`。市场元数据中的维护者为 `licpp`。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。

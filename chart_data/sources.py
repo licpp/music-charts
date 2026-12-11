@@ -89,7 +89,7 @@ def get_json(url, *, referer=None):
 ARTWORK_PATHS = {
     **{f'is{i}-ssl.mzstatic.com': r'/image/thumb/.+' for i in range(1, 6)},
     **{f'p{i}.music.126.net': r'/[A-Za-z0-9_-]+={0,2}/[0-9]+\.(?:jpg|jpeg|png|webp)' for i in range(1, 5)},
-    'y.gtimg.cn': r'/music/photo_new/T002R\d+x\d+M000[A-Za-z0-9]+\.(?:jpg|jpeg|png|webp)',
+    'y.gtimg.cn': r'/music/photo_new/(?:T002R\d+x\d+M000[A-Za-z0-9]+\.(?:jpg|jpeg|png|webp)|T001R(?:150x150|300x300)M000[A-Za-z0-9]{14}\.jpg)',
     'imgessl.kugou.com': r'/stdmusic/[1-9][0-9]*/[0-9]{8}/[0-9]+\.(?:jpg|jpeg|png|webp)',
     'www.billboard-japan.com': r'/scale/rankinfo/\d+/[^/]+\.(?:jpg|jpeg|png|webp)',
     'charts-static.billboard.com': r'/img/[0-9]{4}/[0-9]{2}/[A-Za-z0-9.-]+-180x180\.jpg',

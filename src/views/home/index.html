@@ -8,16 +8,18 @@
   </head>
   <body>
     <main class="page">
-      <header class="masthead">
-        <h1>音乐榜</h1>
-        <p id="week"></p>
+      <header>
+        <div class="masthead">
+          <h1>音乐榜</h1>
+          <p id="week"></p>
+        </div>
+        <nav id="categories" aria-label="榜单分类">
+          <div class="category-list"></div>
+        </nav>
       </header>
-      <nav id="categories" aria-label="榜单分类">
-        <div class="category-list"></div>
-      </nav>
       <div id="notice" class="notice"></div>
       <section id="chart" aria-labelledby="chart-title"></section>
-      <section id="artist" aria-labelledby="artist-title" hidden></section>
+      <div id="artist" hidden></div>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

@@ -143,23 +143,22 @@ class ArtistIndex:
         exact = normalized(name)
         return self.aliases.get(exact, self.aliases.get(lexicon_key(name), name))
 
+    def credit(self, namespace, artist):
+        source_id = artist.get('id')
+        name = self.names.get((namespace, source_id), artist['name'])
+        canonical = self.alias(name)
+        key = normalized(canonical)
+        reviewed = self.reviews.get('artists', {}).get(f'{namespace}:{source_id}')
+        if reviewed:
+            return {'name': reviewed.get('name', canonical), 'id': reviewed['id']}
+        if key in self.ambiguous:
+            return {'name': name, 'id': digest('artist', key, namespace, source_id or 'unverified')}
+        return {'name': canonical, 'id': digest('artist', key)}
+
     def credits(self, chart, row):
-        people = {}
         namespace = recording_key(chart, row).split(':', 1)[0]
-        for artist in credited_artists(chart, row, self.reviews):
-            source_id = artist.get('id')
-            name = self.names.get((namespace, source_id), artist['name'])
-            canonical = self.alias(name)
-            key = normalized(canonical)
-            reviewed = self.reviews.get('artists', {}).get(f'{namespace}:{source_id}')
-            if reviewed:
-                person = {'name': reviewed.get('name', canonical), 'id': reviewed['id']}
-            elif key in self.ambiguous:
-                person = {'name': name, 'id': digest('artist', key, namespace, source_id or 'unverified')}
-            else:
-                person = {'name': canonical, 'id': digest('artist', key)}
-            people[person['id']] = person
-        return list(people.values())
+        people = (self.credit(namespace, artist) for artist in credited_artists(chart, row, self.reviews))
+        return list({person['id']: person for person in people}.values())
 
     def key(self, chart, row):
         credits = self.credits(chart, row)
