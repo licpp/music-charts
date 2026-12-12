@@ -1,5 +1,5 @@
 import { view } from '@bilimusic/plugin-sdk/view'
-import { artistSubtitle, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
+import { artistSubtitle, sourceRank, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
 import { browserPreview, cover, createPageArtwork } from './artwork'
 import { button, el } from './dom'
 import { createListControls } from './list-controls'
@@ -279,14 +279,12 @@ function rowDetails(row: Row) {
   body.hidden = true
   for (const entry of row.evidence ?? []) {
     const item = el('li')
-    const name = entry.label || entry.source
+    const { label: name, rank, date } = sourceRank(entry)
     const label = safeSource(entry.url) ? sourceLink(name, entry.source, entry.url) : el('span', name)
     label.querySelector('button')?.setAttribute('aria-label', '打开原榜：' + name)
     if (label instanceof HTMLAnchorElement) label.setAttribute('aria-label', '打开原榜：' + name)
-    item.append(label, el('span', '第 ' + entry.rank + ' 名', 'source-rank'))
-    if (typeof entry.issue === 'string' && entry.issue) {
-      item.append(el('span', entry.issue, 'source-issue'))
-    }
+    item.append(label, el('span', rank, 'source-rank'))
+    if (date) item.append(el('time', date, 'source-issue'))
     body.append(item)
   }
   const control = button('', () => toggleDetails(Boolean(body.hidden)), 'action details-toggle')

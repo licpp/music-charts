@@ -1,0 +1,6 @@
+{
+  "version": "0.2.2",
+  "platforms": ["macos", "windows", "linux", "android", "ios"],
+  "summary": "展开歌曲时按来源逐行展示榜单名、原始名次和榜期，经典视图同步调整。",
+  "host": "0.6.0"
+}

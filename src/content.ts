@@ -4,7 +4,7 @@ import { hash } from '@stablelib/sha256'
 import { artworkCandidates } from './artwork'
 import { matchingCredits } from './list-playback'
 import type { PagedIndex } from './paged-feed'
-import { artistSubtitle, rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
+import { artistSubtitle, sourceRank, rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
 
 type Issue = Snapshot | PagedIndex
 type Read = {
@@ -26,14 +26,13 @@ export function revision(data: Issue) {
   return data.week + '-' + ('version' in data ? data.version : 1) + '-' + (data.artworkRevision ?? 0)
 }
 
-// The standard list shows the subtitle in the expanded row. Keep the match
-// request independent of display text, and only include complete rankings.
+// Send complete TSV rows as ordinary text so older standard pages can
+// still display them. A missing issue leaves the third field empty.
 function sourceRanks(row: Row) {
   let subtitle = ''
   for (const entry of row.evidence ?? []) {
-    const name = typeof entry.label === 'string' && entry.label.trim() ? entry.label : entry.source
-    const label = name.replace(/[\r\n\0]+/g, ' ').trim()
-    const line = label + ' · 第 ' + entry.rank + ' 名'
+    const { label, rank, date } = sourceRank(entry)
+    const line = [label, rank, date].join('\t')
     const next = subtitle ? subtitle + '\n' + line : line
     if (next.length <= 512) subtitle = next
   }

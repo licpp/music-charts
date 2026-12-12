@@ -37,16 +37,22 @@ describe('standard and webview chart content', () => {
     expect(contentRow({ ...row, count: undefined }, artist, 'directory')).not.toHaveProperty('subtitle')
   })
   it('keeps per-source ranks out of playback metadata in charts and artist lists', () => {
-    const base = { source: 'A', label: '榜单甲', url: '', rank: 8, issue: '', depth: 100, sourceId: '1', family: 'a' }
-    const evidence = [base, { ...base, source: '榜单乙', label: '', rank: 12 }]
+    const base = { source: 'A', label: '榜单甲', url: '', rank: 8, issue: '2026-12-10', depth: 100, sourceId: '1', family: 'a' }
+    const evidence = [base, { ...base, source: '榜单乙', label: '', rank: 12, issue: '2026-12-11' }]
     for (const directory of [undefined, artist]) {
       const plain = contentRow(rows[0], 'r0', directory)
       const entry = contentRow({ ...rows[0], evidence }, 'r0', directory)
       expect(validateProtocolPayload('ContentEntry', entry)).toEqual({
         ...plain,
-        subtitle: '榜单甲 · 第 8 名\n榜单乙 · 第 12 名',
+        subtitle: '榜单甲\t第 8 名\t2026-12-10\n榜单乙\t第 12 名\t2026-12-11',
       })
     }
+  })
+  it('preserves three fields without inventing a missing date or cutting a row in half', () => {
+    const item = { source: 'A', label: '榜\t单\r\n甲', url: '', rank: 8, issue: '', depth: 100, sourceId: '1', family: 'a' }
+    const evidence = [item, { ...item, label: '异常日期', issue: '2026-02-31' }, { ...item, label: '榜'.repeat(510) }]
+    const entry = contentRow({ ...rows[0], evidence }, 'r0')
+    expect(validateProtocolPayload('ContentEntry', entry).subtitle).toEqual('榜 单 甲\t第 8 名\t\n异常日期\t第 8 名\t')
   })
   it('reads 40 visible rows, checks all 758 positions and jumps directly to the last page', async () => {
     const { source, page, chart: directory } = index()

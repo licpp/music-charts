@@ -26,6 +26,16 @@ export type Row = {
   artists?: Artist[], evidence?: Evidence[], availability?: Availability[], delta?: number,
   tiedRank?: number, supplemental?: boolean, artworkUrl?: string, artworkFallbacks?: string[]
 }
+export function sourceRank(entry: Evidence) {
+  const clean = (text: string) => typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim() : ''
+  const issue = clean(entry.issue)
+  return {
+    label: clean(entry.label) || clean(entry.source),
+    rank: '第 ' + entry.rank + ' 名',
+    date: calendarDate(issue) ? issue : '',
+  }
+}
+
 export function artistSubtitle(row: Row) {
   const count = row.count ? row.count + ' 首上榜' : ''
   const title = typeof row.leadTitle === 'string' && row.leadTitle.length <= 160 ? row.leadTitle : ''
