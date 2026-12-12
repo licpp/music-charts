@@ -37,7 +37,7 @@ describe('standard and webview chart content', () => {
       id: 'artist-b0d649d96e706a834bf215ca',
       title: '孙燕姿',
       rank: 1,
-      artworkUrl: 'https://p2.music.126.net/test/1.jpg',
+      artworkUrl: 'https://p2.music.126.net/test/1.jpg?param=300y300',
     }
     const open = vi.fn()
     const handle = vi.fn()
@@ -63,7 +63,9 @@ describe('standard and webview chart content', () => {
     const { select } = handle.mock.calls[0][1]
     const input = { issue, tab: 'artists', artist: artist.id }
     await expect(select(input, 'page1')).rejects.toThrow('未知歌手')
-    await source.browse({ directory: issue + ':chart:artists', limit: 1 })
+    const list = await source.browse({ directory: issue + ':chart:artists', limit: 1 })
+    const thumbnail = 'https://p2.music.126.net/test/1.jpg?param=160y160'
+    expect(list.items[0].artworkUrls).toEqual([thumbnail])
     const detail = { ...board, title: artist.title, artist: artist.id }
     if (navigation) {
       const state = await select(input, 'page1')
@@ -72,8 +74,12 @@ describe('standard and webview chart content', () => {
       expect(artistProfile('other', artist.title)).toBeUndefined()
       expect(await select(input, 'page1')).toEqual(state)
       expect(referenceArtwork).toHaveBeenCalledTimes(1)
-      referenceArtwork.mockRejectedValueOnce(new Error('unavailable'))
-      expect(await select(input, 'page2')).toEqual({ ...detail, bio: state.bio })
+      expect(referenceArtwork).toHaveBeenCalledWith({ url: artist.artworkUrl })
+      referenceArtwork.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce('small')
+      expect(await select(input, 'page2')).toEqual({ ...detail, bio: state.bio, avatar: 'small' })
+      expect(referenceArtwork).toHaveBeenLastCalledWith({ url: thumbnail })
+      referenceArtwork.mockRejectedValue(new Error('unavailable'))
+      expect(await select(input, 'page3')).toEqual({ ...detail, bio: state.bio })
     } else {
       expect(await select(input, 'page1')).toEqual(detail)
       expect(referenceArtwork).not.toHaveBeenCalled()

@@ -73,3 +73,10 @@ export function artworkCandidates(values: readonly unknown[], size: 'thumbnail' 
   // Every fallback stays a separate, verified source for the same recording.
   return [...new Set(urls.map(thumbnail))]
 }
+
+// Use the original from the same authorized artist record, keeping its list
+// thumbnail as a fallback when the source or host only supports the small size.
+export function portraitCandidates(values: readonly unknown[]) {
+  const [original] = artworkCandidates(values, 'preview')
+  return original ? [...new Set([original, thumbnail(original)])] : []
+}

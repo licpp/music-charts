@@ -1,5 +1,6 @@
 import { view } from '@bilimusic/plugin-sdk/view'
 import { artistSubtitle, sourceRank, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
+import { portraitCandidates } from '../../artwork'
 import { artistProfile } from '../../artistProfiles'
 import { browserPreview, cover, createPageArtwork } from './artwork'
 import { button, el } from './dom'
@@ -197,7 +198,8 @@ function showArtist(artist: Artist, origin: HTMLButtonElement) {
   details.append(heading)
   const bio = artistProfile(artist.id, artist.name)
   if (bio) details.append(el('p', bio))
-  intro.append(cover({ urls: [portrait?.artworkUrl], initial: artist.name, artist: artist.id }), details)
+  const urls = portraitCandidates([portrait?.artworkUrl, ...(portrait?.artworkFallbacks ?? [])])
+  intro.append(cover({ urls, initial: artist.name, artist: artist.id }), details)
   const content = el('div')
   section.append(back, intro, content)
   artistPanel.append(section)
@@ -510,7 +512,7 @@ function renderRows(
   status.setAttribute('role', 'status')
   const artwork = createPageArtwork()
   const playback = isArtist ? undefined : createListControls(target)
-  if (currentArtist) artwork.add(header)
+  if (currentArtist) artwork.add(header, 'preview')
 
   const placeholder = skeleton(!currentArtist && !isArtist)
   let offset = 0

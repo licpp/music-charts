@@ -2,7 +2,7 @@ import type { BrowseRequest, BrowseResult, ContentEntry, Json, Sdk } from '@bili
 import { start } from './open.ts'
 import { hash } from '@stablelib/sha256'
 import { artistProfile } from './artistProfiles'
-import { artworkCandidates } from './artwork'
+import { artworkCandidates, portraitCandidates } from './artwork'
 import { matchingCredits } from './list-playback'
 import type { PagedIndex } from './paged-feed'
 import { artistSubtitle, sourceRank, rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
@@ -70,7 +70,7 @@ export function contentRow(row: Row, id: string, artist?: string): ContentEntry 
 // The source key identifies a position, even if two positions share a recording.
 export function chartSource(read: Read) {
   const issues = new Map<string, Issue>()
-  const artists = new Map<string, { title: string; url?: string }>()
+  const artists = new Map<string, { title: string; portraits: string[] }>()
   const orders = new Map<string, { ids: string[]; digest: string }>()
   const tops = new Map<string, Row[]>()
   function remember(data: Issue) {
@@ -148,7 +148,8 @@ export function chartSource(read: Read) {
           if (!row) throw new Error('榜单不完整')
           const entry = contentRow(row, directoryOnly ? row.id : 'r' + index, list.artist)
           if (directoryOnly) {
-            artists.set(revisionKey(name) + ':' + row.id, { title: row.title, url: entry.artworkUrls?.[0] })
+            const portraits = portraitCandidates([row.artworkUrl, ...(row.artworkFallbacks ?? [])])
+            artists.set(revisionKey(name) + ':' + row.id, { title: row.title, portraits })
           }
           if (binding && !directoryOnly && Number(binding[1]) === index) {
             entry.playback = {
@@ -213,17 +214,21 @@ export function installContent(sdk: Sdk, read: Read) {
       if (!artist) return state
       const row = source.artists.get(issue + ':' + artist)
       if (!row || tab !== 'artists') throw new Error('未知歌手')
-      const { title, url } = row
+      const { title, portraits } = row
       if (!navigation) return { issue, tab, artist, title }
       if (window !== page) {
         page = window
         avatars.clear()
       }
       const bio = artistProfile(artist, title)
-      let avatar = url && avatars.get(url)
-      if (url && !avatar) {
-        avatar = await sdk.views.referenceArtwork({ url }).catch(() => undefined)
-        if (avatar && page === window) avatars.set(url, avatar)
+      let avatar: string | undefined
+      for (const url of portraits) {
+        avatar = avatars.get(url) ?? await sdk.views.referenceArtwork({ url }).catch(() => undefined)
+        if (window !== page) break
+        if (avatar) {
+          avatars.set(url, avatar)
+          break
+        }
       }
       return { ...state, artist, title, ...(avatar && { avatar }), ...(bio && { bio }) }
     },
