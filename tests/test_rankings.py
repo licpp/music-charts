@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from chart_data.identity import ArtistIndex, digest, load_artist_aliases, load_artist_profiles
 from chart_data.rankings import (build_snapshot, catalog_status, group_recordings, order, recording_artwork,
-                                 recording_key, score_sights, select_issues)
+                                 recording_key, score_sights, select_issues, artist_score, points)
 from chart_data.sources import (OFFICIAL, SOURCES, apple, artwork_url, canonicalize_japan_artists,
                                 enrich_kugou_artwork, fetch, netease, new_row, parse_billboard, parse_japan,
                                 person, qq, validate)
@@ -18,6 +18,7 @@ from scripts.enrich_apple import enrich, resolve_credits, track_page_credits
 from scripts.enrich_musicbrainz import match_recording
 from scripts.generate import public_snapshot
 from scripts.export_feed import artist_paths
+from scripts.evaluate_artists import compare_weeks
 from chart_data.sources import OFFICIAL_URLS
 
 WEEK = date(2026, 12, 12)
@@ -112,11 +113,55 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(len(snapshot['charts']['billboard-hot-100']['rows']), 100)
         self.assertEqual(len(snapshot['charts']['japanese']['rows']), 1)
 
+    def test_artist_rollup_uses_the_entire_discography_with_diminishing_returns(self):
+        hit = {'score': 1, 'artists': ['a']}
+        three = artist_score([hit] * 3)
+        four = artist_score([hit] * 4)
+        self.assertAlmostEqual(four - three, 0.65**3)
+        self.assertGreater(artist_score([hit] * 41), artist_score([hit] * 40))
+        self.assertLess(artist_score([hit] * 41) - artist_score([hit] * 40), four - three)
+        self.assertAlmostEqual(artist_score([dict(hit, artists=['a', 'b'])] * 4), four / 2)
+        self.assertLess(artist_score([dict(hit, score=0.01)] * 100), artist_score([hit]))
+
+    def test_artist_volume_cannot_swamp_the_leading_hits(self):
+        def score(*ranks):
+            return artist_score([{'score': points(rank, 100, 'balanced'), 'artists': ['a']} for rank in ranks])
+
+        self.assertLess(score(*([50] * 1000)), score(1))
+        self.assertGreater(score(16, 17, 18, 19, 20), score(1))
+        self.assertGreater(score(1, 2, 3), score(*range(20, 100)))
+        self.assertAlmostEqual(score(1, 1, 1) / score(*([1] * 1000)), 1 - 0.65**3)
+        self.assertAlmostEqual(score(8, 10, 3), score(3, 8, 10))
+        self.assertLess(score(1, 2, 3), score(1, 2, 3, 100))
+
+    def test_artist_replay_groups_full_credits_and_rejects_partial_weeks(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            ref = [[i, f'歌手{i}'] for i in range(1, 101)]
+            (root / '2026-12-09-artist.json').write_text(json.dumps(ref))
+            tracks = root / '2026-12-09-hot100.json'
+            tracks.write_text(json.dumps(ref[:-1]))
+            with self.assertRaisesRegex(ValueError, 'complete weekly chart'):
+                compare_weeks(root)
+            tracks.write_text(json.dumps([[1, '歌手１'], [2, '歌手1'], *ref[2:]]))
+            result = compare_weeks(root)['p=0.65'][0]
+            self.assertEqual(result['inputCandidates'], 99)
+            self.assertEqual(result['top20Hits'], 19)
+
+    def test_balanced_rank_curve_is_monotonic_and_preserves_peak_and_cutoff(self):
+        for depth in (10, 50, 100, 300):
+            curve = [points(i, depth, 'balanced') for i in range(1, depth + 2)]
+            self.assertEqual(curve[0], 1)
+            self.assertEqual(curve[-1], 0)
+            self.assertTrue(all(a > b for a, b in zip(curve, curve[1:])))
+            self.assertGreater(curve[depth // 2], points(depth // 2 + 1, depth, 'cutoff'))
+
     def test_same_provider_family_cannot_add_votes(self):
         a = source('qq-hot', track())
         b = source('qq-mainland', track())
         c = source('netease-hot', track())
         observations = [(chart, chart['rows'][0]) for chart in (a, b, c)]
+        self.assertEqual(score_sights(observations, 'balanced'), 2)
         self.assertEqual(score_sights(observations, 'cutoff'), 2)
         self.assertEqual(score_sights(observations[:2], 'cutoff'), 1)
 
@@ -217,7 +262,7 @@ class ChartTests(unittest.TestCase):
         merged = next(row for row in result['rows'] if row['title'] == 'かげ')
         self.assertEqual({entry['sourceId'] for entry in merged['evidence']}, {'apple', 'net-a', 'net-b', 'qq'})
         self.assertAlmostEqual(audit['ranked'][0]['score'], score_sights([
-            (apple, apple['rows'][0]), (netease, netease['rows'][0]), (qq, qq['rows'][0])], 'cutoff'))
+            (apple, apple['rows'][0]), (netease, netease['rows'][0]), (qq, qq['rows'][0])], 'balanced'))
         self.assertEqual(len(result['rows']), 3)
 
         no_witness = fuse_artist(artist, [netease, qq], {}, index)
@@ -254,6 +299,21 @@ class ChartTests(unittest.TestCase):
             invalid = {**detail, 'rows': detail['rows'] + [audit['ranked'][52]]}
             with self.assertRaisesRegex(ValueError, 'invalid artist rank'):
                 artist_paths(target, str(WEEK), {artist: invalid}, {artist}, 3)
+
+    def test_weekly_artist_fallback_is_separate_and_only_fills_missing_direct_charts(self):
+        key, direct = 'artist-' + 'a' * 24, 'artist-' + 'b' * 24
+        songs = [{'rank': 1, 'title': '本周单曲', 'evidence': []}]
+        chart = {direct: {'sources': [], 'rows': songs}}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            pages = root / 'pages'
+            weekly = {key: songs, direct: songs}
+            result = artist_paths(root, str(WEEK), chart, {direct}, 3, weekly)
+            self.assertEqual(set(result['groups']), {'a'})
+            group = json.loads((pages / result['groups']['a']).read_text())
+            self.assertEqual(group['artists'], {})
+            self.assertEqual(json.loads((pages / group['weekly'][key]).read_text())['rows'], songs)
+            self.assertFalse(artist_paths(root, str(WEEK), chart, {direct}, 2, weekly)['groups'])
 
     def test_release_and_duration_outweigh_ambiguous_runtime_only_matches(self):
         datasets = [source('apple-hk', track(id='a', duration=210, release='2026-12-01')),

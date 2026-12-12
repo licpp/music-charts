@@ -197,11 +197,29 @@ def evidence(chart, row):
 def points(rank, depth, method):
     if method == 'linear':
         return (depth + 1 - rank) / depth
-    if method == 'rrf':
-        return 21 / (20 + rank)
+    if method in ('rrf', 'rrf60'):
+        k = 60 if method == 'rrf60' else 20
+        return (k + 1) / (k + rank)
     # Remove the value at the chart cutoff, then scale the top observation to 1.
     # A lower eligible rank contributes positive evidence; missing contributes none.
-    return ((1 / (rank + 20)) - (1 / (depth + 21))) / ((1 / 21) - (1 / (depth + 21)))
+    normalized = ((1 / (rank + 20)) - (1 / (depth + 21))) / ((1 / 21) - (1 / (depth + 21)))
+
+    # Preserve #1 and the cutoff while giving independent mid-chart positions
+    # more influence than the steep reciprocal curve.
+    return normalized ** (2 / 3) if method == 'balanced' else normalized
+
+
+def artist_score(songs):
+    # One recording per artist across categories. Each contributor shares its
+    # points. All positive observations count, with diminishing marginal weight.
+    return discounted_heat(row['score'] / len(row['artists']) for row in songs)
+
+
+def discounted_heat(scores, persistence=0.65):
+    # Geometric position discount (RBP without its common scale factor).
+    # Even an unlimited tail after position 3 supplies at most 0.65**3
+    # of the total. Never renormalize by the number of observed songs.
+    return math.fsum(value * persistence**i for i, value in enumerate(sorted(scores, reverse=True)))
 
 
 def catalog_status(rec_id, source, chart, sights, catalog, cutoff):
@@ -251,7 +269,7 @@ def order(rows):
     return ordered
 
 
-def build_snapshot(snapshots, cutoff, reviews=None, method='cutoff', previous=None):
+def build_snapshot(snapshots, cutoff, reviews=None, method='balanced', previous=None):
     reviews = reviews or {}
     sources = select_issues(snapshots, cutoff)
     artists = ArtistIndex(sources, reviews)
@@ -334,11 +352,8 @@ def build_snapshot(snapshots, cutoff, reviews=None, method='cutoff', previous=No
         artist_songs[artist_id] = order(songs)
         first = artist_songs[artist_id][0]
         artist = next(item for item in first['artists'] if item['id'] == artist_id)
-        # Discount guest credits and use the strongest three songs. Credits never
-        # multiply the total chart points granted to the same recording.
-        apportioned = sorted((row['score'] / len(row['artists']) for row in songs), reverse=True)
-        score = sum(value / math.log2(index + 2) for index, value in enumerate(apportioned[:3]))
-        artist_ranks.append({'id': artist_id, 'title': artist['name'], 'count': len(songs),
+        score = artist_score(songs)
+        artist_ranks.append({'id': artist_id, 'title': artist['name'], 'count': len(songs), 'leadTitle': first['title'],
                              'score': score, 'support': first['support'], 'best': first['best']})
     charts['artists']['rows'] = order(artist_ranks)
 

@@ -37,7 +37,7 @@ export function activate(sdk: Sdk): void {
   let lastAttempt = -Infinity
 
   function legacyCache() {
-    return cacheRead ??= sdk.storage.get(['latest-snapshot'], { partition: 'device' })
+    return cacheRead ??= sdk.storage.get(['standard-latest-snapshot'], { partition: 'device' })
       .then(([previous]) => {
         const cached = decodeCache(previous?.value)
         if (cached && (!snapshot || compareIssues(cached, snapshot) > 0)) snapshot = cached
@@ -55,7 +55,7 @@ export function activate(sdk: Sdk): void {
         if (latest) {
           snapshot = latest
           void sdk.storage.commit({
-            partition: 'device', set: { 'latest-snapshot': encodeCache(latest) as Json },
+            partition: 'device', set: { 'standard-latest-snapshot': encodeCache(latest) as Json },
           }).catch(() => undefined)
         }
       } catch {

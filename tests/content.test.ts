@@ -29,6 +29,13 @@ function index() {
 }
 
 describe('standard and webview chart content', () => {
+  it('shows the number of ranked recordings and the leading song, including older issues', () => {
+    const row = { id: artist, rank: 2, title: '歌手甲', count: 8 }
+    const directory = contentRow({ ...row, leadTitle: '歌名' }, artist, 'directory')
+    expect(validateProtocolPayload('ContentEntry', directory).subtitle).toBe('8 首上榜 · 歌名')
+    expect(contentRow(row, artist, 'directory').subtitle).toBe('8 首上榜')
+    expect(contentRow({ ...row, count: undefined }, artist, 'directory')).not.toHaveProperty('subtitle')
+  })
   it('reads 40 visible rows, checks all 758 positions and jumps directly to the last page', async () => {
     const { source, page, chart: directory } = index()
     const read = async (orderOffset?: number) =>

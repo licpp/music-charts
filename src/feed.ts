@@ -1,7 +1,7 @@
 import type { Sdk } from '@bilimusic/plugin-sdk'
 import { acceptableRelease, billboardChartKey, billboardDepth, koreanChartKey, retiredChartKey, type Snapshot } from './snapshot'
 
-const base = 'https://licpp.github.io/music-charts/data/'
+export const feedBase = 'https://licpp.github.io/music-charts/data/standard/'
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -9,7 +9,7 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export async function downloadLatest(sdk: Sdk, prior?: Snapshot | null): Promise<Snapshot | null> {
   const get = async (path: string) => {
-    const response = await sdk.http.request({ url: base + path, method: 'GET', responseType: 'json' })
+    const response = await sdk.http.request({ url: feedBase + path, method: 'GET', responseType: 'json' })
     if (response.status !== 200) throw new Error('Music chart data is unavailable')
     return response.data
   }

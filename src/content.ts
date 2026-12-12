@@ -4,7 +4,7 @@ import { hash } from '@stablelib/sha256'
 import { artworkCandidates } from './artwork'
 import { matchingCredits } from './list-playback'
 import type { PagedIndex } from './paged-feed'
-import { rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
+import { artistSubtitle, rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
 
 type Issue = Snapshot | PagedIndex
 type Read = {
@@ -34,7 +34,10 @@ export function contentRow(row: Row, id: string, artist?: string): ContentEntry 
     rank: row.tiedRank ?? row.rank,
     ...(urls.length ? { artworkUrls: urls } : {}),
   }
-  if (artist === 'directory') return { ...display, directory: 'artist:' + row.id }
+  if (artist === 'directory') {
+    const subtitle = artistSubtitle(row)
+    return { ...display, directory: 'artist:' + row.id, ...(subtitle ? { subtitle } : {}) }
+  }
   const artists = matchingCredits(row, artist)
   const credit = row.artists?.map((item) => item.name).join(' / ')
   const duration = row.durationMs ? { durationMs: row.durationMs } : {}

@@ -67,7 +67,7 @@ def pack_artist(detail):
     return {'sources': [entry['source'] for entry in detail['sources']], 'evidenceSources': sources, 'rows': rows}
 
 
-def artist_paths(target, week, artist_top, featured_ids, version):
+def artist_paths(target, week, artist_top, featured_ids, version, weekly=None):
     featured, groups = {}, defaultdict(dict)
     for key, detail in artist_top.items():
         rows = detail['rows']
@@ -89,8 +89,21 @@ def artist_paths(target, week, artist_top, featured_ids, version):
             featured[key] = file
         else:
             groups[key.removeprefix('artist-')[0]][key] = file
-    directory = {prefix: write_part(target, 'pages', {'week': week, 'prefix': prefix, 'artists': artists})
-                 for prefix, artists in groups.items()}
+    # A weekly recording is not an independent artist chart. Keep it in a
+    # separate lookup that older readers can safely ignore.
+    fallback = defaultdict(dict)
+    if version == 3:
+        for key, songs in (weekly or {}).items():
+            if key not in artist_top and songs:
+                rows = [row for row in songs if row.get('tiedRank', row['rank']) <= 50]
+                fallback[key.removeprefix('artist-')[0]][key] = write_part(
+                    target, 'pages', {'week': week, 'key': key, 'rows': rows})
+    directory = {}
+    for prefix in sorted(groups.keys() | fallback.keys()):
+        group = {'week': week, 'prefix': prefix, 'artists': groups[prefix]}
+        if prefix in fallback:
+            group['weekly'] = fallback[prefix]
+        directory[prefix] = write_part(target, 'pages', group)
     return {'featured': featured, 'groups': directory}
 
 
@@ -113,7 +126,7 @@ def export_paged(snapshot, target, artist_top=None):
         excluded = KOREAN if version == 2 else 'cantonese'
         index = {'version': version, 'week': week, 'preview': False,
                  'charts': {key: chart for key, chart in charts.items() if key != excluded},
-                 'artistTop': artist_paths(target, week, artist_top or {}, featured_ids, version),
+                 'artistTop': artist_paths(target, week, artist_top or {}, featured_ids, version, snapshot['artistSongs']),
                  'sourceIssues': {key: issue for key, issue in snapshot['sourceIssues'].items()
                                   if key != KOREAN or version == 3},
                  'artworkRevision': snapshot.get('artworkRevision', 0)}

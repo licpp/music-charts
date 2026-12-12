@@ -22,8 +22,12 @@ export default defineView<State>((root, initial) => {
     const select = (id: string) => ({ action: 'select', payload: { issue, tab: id === 'more' ? 'acg' : id } })
     const header = artist
       ? [
-          element('Button', { label: '‹ 歌手榜', onPress: () => select('artists') }),
-          element('Text', { value: title ?? '', lines: 1 }),
+          element(
+            'Stack',
+            { direction: 'row', gap: 'medium', padding: 'small' },
+            element('Button', { label: '‹ 歌手榜', onPress: () => select('artists') }),
+            element('Text', { value: title ?? '', lines: 1 }),
+          ),
         ]
       : [
           element('Tabs', {

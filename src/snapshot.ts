@@ -22,10 +22,16 @@ export type Availability = {
   limit?: number, evidence?: string
 }
 export type Row = {
-  id: string, title: string, rank: number, count?: number, durationMs?: number,
+  id: string, title: string, rank: number, count?: number, leadTitle?: string, durationMs?: number,
   artists?: Artist[], evidence?: Evidence[], availability?: Availability[], delta?: number,
   tiedRank?: number, supplemental?: boolean, artworkUrl?: string, artworkFallbacks?: string[]
 }
+export function artistSubtitle(row: Row) {
+  const count = row.count ? row.count + ' 首上榜' : ''
+  const title = typeof row.leadTitle === 'string' && row.leadTitle.length <= 160 ? row.leadTitle : ''
+  return [count, title].filter(Boolean).join(' · ')
+}
+
 export type ArtistSource = { source: string, label: string, url: string, issue: string, family: string }
 export type ArtistTop = { sources: ArtistSource[], rows: Row[] }
 export type Chart = { title: string, kind: 'composite' | 'official' | 'artists', rows: Row[], count?: number, issue?: string, officialUrl?: string }

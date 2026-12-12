@@ -1,12 +1,12 @@
 import type { Json, Sdk } from '@bilimusic/plugin-sdk'
 import { billboardChartKey, billboardDepth, chartKeys, compareIssues, koreanChartKey, legacyChartKeys, legacyCantoneseKey, rankedRows, rowBatch, validKoreanIssue, validKoreanRows, type ArtistSource, type ArtistTop, type Chart, type Row, type Snapshot } from './snapshot'
+import { feedBase } from './feed'
 
-const base = 'https://licpp.github.io/music-charts/data/'
 const hash = /^[a-f0-9]{64}\.json$/
 const artistId = /^artist-[a-f0-9]{24}$/
 const date = /^\d{4}-\d{2}-\d{2}$/
 const device = { partition: 'device' } as const
-const indexKeys = ['paged-index-v3', 'paged-index'] as const
+const indexKeys = ['standard-paged-index-v3', 'standard-paged-index'] as const
 // Leave room for the compressed snapshot kept for legacy/offline rollback.
 const partBudget = 420 * 1024
 const diskDirectory = 'paged-part-directory'
@@ -121,7 +121,7 @@ export function pagedFeed(sdk: Sdk) {
   }
 
   async function get(relative: string) {
-    const response = await sdk.http.request({ url: base + relative, method: 'GET', responseType: 'json' })
+    const response = await sdk.http.request({ url: feedBase + relative, method: 'GET', responseType: 'json' })
     if (response.status !== 200) throw new Error('Music chart data unavailable')
     return response.data
   }
@@ -246,12 +246,26 @@ export function pagedFeed(sdk: Sdk) {
       const prefix = key['artist-'.length]
       const group = own(issue.artistTop.groups, prefix)
       if (!group) return
-      const artists = await part(group, value => {
-        if (record(value) && value.week === issue.week && value.prefix === prefix && artistPaths(value.artists) &&
-            Object.keys(value.artists).every(id => id.startsWith('artist-' + prefix))) return value.artists
-      })
-      file = own(artists, key)
-      if (!file) return
+      const paths = await part(group, value => {
+        if (!record(value) || value.week !== issue.week || value.prefix !== prefix) return
+        const weekly = value.weekly ?? {}
+        if (artistPaths(value.artists) && artistPaths(weekly) &&
+            [...Object.keys(value.artists), ...Object.keys(weekly)].every(id => id.startsWith('artist-' + prefix))) {
+          return { direct: value.artists, weekly }
+        }
+      }, `artist-group/${issue.week}/${prefix}/${group}`)
+      file = own(paths.direct, key)
+      if (!file) {
+        const weekly = issue.version === 3 && own(paths.weekly, key)
+        if (!weekly) return
+        return part(weekly, value => {
+          if (!record(value) || value.week !== issue.week || value.key !== key ||
+              !rankedRows(value.rows, issue.sourceIssues) || !value.rows.length ||
+              !validArtistRanks(value.rows, issue.version) ||
+              !value.rows.every(row => row.evidence?.length && row.artists?.some(artist => artist.id === key))) return
+          return { sources: [], rows: value.rows }
+        }, `artist-weekly/${issue.week}/${key}/${weekly}`)
+      }
     }
     return part(file, value => {
       if (!record(value) || value.week !== issue.week || value.key !== key ||

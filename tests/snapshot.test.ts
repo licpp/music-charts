@@ -271,7 +271,7 @@ describe('paged feed', () => {
     const requests: string[] = []
     const sdk = {
       http: { async request({ url }: { url: string }) {
-        const path = new URL(url).pathname.replace('/music-charts/data/', '')
+        const path = new URL(url).pathname.replace('/music-charts/data/standard/', '')
         requests.push(path)
         return files.has(path) ? { status: 200, data: files.get(path) } : { status: 404 }
       } },
@@ -307,6 +307,18 @@ describe('paged feed', () => {
     return { index, latest, files, file, rows }
   }
 
+  it('keeps the 0.1.x index intact and never requests its pages from the new feed', async () => {
+    const { latest, files } = circleFixture()
+    const prior = { ...latest, week: '2026-12-19' }
+    const disk = new Map<string, unknown>([['paged-index-v3', prior]])
+    const { feed, requests } = client(files, disk)
+    expect(await feed.stored()).toBeUndefined()
+    expect(await feed.current()).toBe(latest)
+    expect(disk.get('paged-index-v3')).toBe(prior)
+    expect(disk.get('standard-paged-index-v3')).toBe(latest)
+    expect(requests).toEqual(['latest-v3.json'])
+  })
+
   it('retains the Korean v3 seed over all same-week legacy data shapes', async () => {
     const { index, latest, files } = circleFixture()
     expect(validPagedIndex(latest)).toBe(true)
@@ -316,7 +328,7 @@ describe('paged feed', () => {
     expect(compareIssues(latest, { ...index, artworkRevision: 99 })).toBeGreaterThan(0)
     expect(compareIssues(latest, { ...index, version: 3 })).toBeGreaterThan(0)
     expect(compareIssues(latest, { ...index, week: '2026-12-19' })).toBeLessThan(0)
-    const disk = new Map<string, unknown>([['paged-index', index], ['paged-index-v3', latest]])
+    const disk = new Map<string, unknown>([['standard-paged-index', index], ['standard-paged-index-v3', latest]])
     files.delete('latest-v3.json')
     expect(await client(files, disk).feed.current()).toBe(latest)
     expect(decodeCache(encodeCache(release()))).toEqual(release())
@@ -362,6 +374,22 @@ describe('paged feed', () => {
     expect(requests).toEqual(['latest-v3.json', 'latest-v2.json', 'pages/' + index.charts[billboardChartKey].pages[1]])
   })
 
+  it('uses verified weekly rows for unmapped artists without mixing them into direct charts', async () => {
+    const { index, files } = fixture()
+    const artist = 'artist-' + 'a'.repeat(24)
+    const group = 'b'.repeat(64) + '.json'
+    const page = 'c'.repeat(64) + '.json'
+    const issue = { ...index, version: 3 as const, artistTop: { featured: {}, groups: { a: group } } }
+    const row = { ...release().charts.mandarin.rows[0], artists: [{ id: artist, name: '歌手' }] }
+    files.set('pages/' + group, { week: index.week, prefix: 'a', artists: {}, weekly: { [artist]: page } })
+    files.set('pages/' + page, { week: index.week, key: artist, rows: [row] })
+    const { feed } = client(files)
+    expect(await feed.artistPage(issue, artist)).toEqual({ sources: [], rows: [row] })
+    expect(await feed.artistPage({ ...issue, version: 2 }, artist)).toBeUndefined()
+    files.set('pages/' + page, { week: index.week, key: artist, rows: [{ ...row, artists: [] }] })
+    await expect(client(files).feed.artistPage(issue, artist)).rejects.toThrow('Invalid chart page')
+  })
+
   it('reads a v3 artist page through tied rank 50 while preserving the v2 device cache', async () => {
     const { index, files } = fixture()
     const artist = 'artist-' + 'a'.repeat(24)
@@ -383,13 +411,13 @@ describe('paged feed', () => {
     files.set('pages/' + v2File, { ...page, rows: rows.slice(0, 50) })
     files.set('pages/' + v3File, page)
     files.set('latest-v3.json', updated)
-    const disk = new Map<string, unknown>([['paged-index', old]])
+    const disk = new Map<string, unknown>([['standard-paged-index', old]])
     const { feed, requests } = client(files, disk)
     const cached = (await feed.stored())!
     const latest = (await feed.current())!
     expect(requests).toEqual(['latest-v3.json'])
-    expect(disk.get('paged-index')).toBe(old)
-    expect(disk.get('paged-index-v3')).toBe(updated)
+    expect(disk.get('standard-paged-index')).toBe(old)
+    expect(disk.get('standard-paged-index-v3')).toBe(updated)
     expect((await feed.artistPage(cached, artist))?.rows).toHaveLength(50)
     const detail = (await feed.artistPage(latest, artist))!
     expect(detail.rows.slice(40).map(row => [row.rank, row.tiedRank ?? row.rank]).slice(-3))

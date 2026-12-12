@@ -255,7 +255,7 @@ def fuse_artist(artist, frames, weekly, index, *, audit=None):
         # becoming additional artist-list votes.
         artwork = recording_artwork(sightings)
         candidates.append({'id': key, 'title': unicodedata.normalize('NFC', song['title']), 'artists': credits,
-                           'score': score_sights(hot, 'cutoff'),
+                           'score': score_sights(hot, 'balanced'),
                            'support': len({SOURCES[frame['source']].family for frame, _ in hot}),
                            'best': min(row['rank'] for _, row in hot), 'evidence': list(observations.values()),
                            **({'durationMs': round(song['duration'] * 1000)} if song.get('duration') else {}),

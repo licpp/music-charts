@@ -1,5 +1,5 @@
 import { view } from '@bilimusic/plugin-sdk/view'
-import { billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
+import { artistSubtitle, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
 import { browserPreview, cover, createPageArtwork } from './artwork'
 import { button, el } from './dom'
 import { createListControls } from './list-controls'
@@ -364,6 +364,8 @@ function rankItem(
 ) {
   const isArtist = !playback
   const item = el('li', '', 'rank-row')
+  if ((row.tiedRank ?? row.rank) <= 3) item.classList.add('leading')
+  if (isArtist) item.classList.add('artist-row')
   const position = el('span', '', 'rank')
   const number = el('span', String(row.tiedRank ?? row.rank))
   number.setAttribute('aria-hidden', 'true')
@@ -394,7 +396,7 @@ function rankItem(
   title.append(action)
   primary.append(title)
   if (isArtist && row.count !== undefined) {
-    primary.append(el('p', row.count + ' 首上榜歌曲', 'credits'))
+    primary.append(el('p', artistSubtitle(row), 'credits'))
   } else if (row.artists?.length) {
     primary.append(songCredits(row, linkArtists, currentArtist))
   }
@@ -409,6 +411,11 @@ function rankItem(
     choose.append(videoSearchIcon())
     choose.setAttribute('aria-label', '为《' + row.title + '》手选视频')
     actions.append(choose)
+  }
+  if (isArtist) {
+    const arrow = el('span', '', 'directory-arrow')
+    arrow.setAttribute('aria-hidden', 'true')
+    actions.append(arrow)
   }
   if (details) actions.append(details.control)
   item.append(position, image, primary, actions)

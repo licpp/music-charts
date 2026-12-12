@@ -67,7 +67,7 @@ def evaluate(charts, reviews, *, general=True):
                             if (source_sights := [(chart, row) for chart, row in sightings
                                                   if SOURCES[chart['source']].family != family])}
                 methods = {}
-                for method in ('cutoff', 'linear', 'rrf'):
+                for method in ('balanced', 'cutoff', 'linear', 'rrf', 'rrf60'):
                     def key_for(key):
                         evidence = training[key]
                         families = {SOURCES[chart['source']].family for chart, _ in evidence}
