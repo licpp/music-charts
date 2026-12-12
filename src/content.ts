@@ -1,6 +1,7 @@
 import type { BrowseRequest, BrowseResult, ContentEntry, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { start } from './open.ts'
 import { hash } from '@stablelib/sha256'
+import { artistProfile } from './artistProfiles'
 import { artworkCandidates } from './artwork'
 import { matchingCredits } from './list-playback'
 import type { PagedIndex } from './paged-feed'
@@ -69,7 +70,7 @@ export function contentRow(row: Row, id: string, artist?: string): ContentEntry 
 // The source key identifies a position, even if two positions share a recording.
 export function chartSource(read: Read) {
   const issues = new Map<string, Issue>()
-  const artists = new Map<string, string>()
+  const artists = new Map<string, { title: string; url?: string }>()
   const orders = new Map<string, { ids: string[]; digest: string }>()
   const tops = new Map<string, Row[]>()
   function remember(data: Issue) {
@@ -145,8 +146,10 @@ export function chartSource(read: Read) {
           if (!Number.isSafeInteger(index) || index < 0 || index >= total) throw new Error('无效歌曲位置')
           const row = await list.read(index)
           if (!row) throw new Error('榜单不完整')
-          if (directoryOnly) artists.set(revisionKey(name) + ':' + row.id, row.title)
           const entry = contentRow(row, directoryOnly ? row.id : 'r' + index, list.artist)
+          if (directoryOnly) {
+            artists.set(revisionKey(name) + ':' + row.id, { title: row.title, url: entry.artworkUrls?.[0] })
+          }
           if (binding && !directoryOnly && Number(binding[1]) === index) {
             entry.playback = {
               kind: 'source',
@@ -186,6 +189,10 @@ export function installContent(sdk: Sdk, read: Read) {
     { id: 'library', contract: 'bilimusic.content.browse', version: 1 },
     async ({ input }) => (await source.browse(input as BrowseRequest)) as Json,
   )
+  let navigation = false
+  // Artwork handles belong to a page instance. Never reuse them across pages.
+  let page = ''
+  const avatars = new Map<string, string>()
   start.set(sdk, async () => {
     const info = await sdk.host.getInfo()
     if (!info.protocols?.['standard-ui'] || !info.protocols['player.queue-entries']) {
@@ -194,17 +201,31 @@ export function installContent(sdk: Sdk, read: Read) {
     }
     const data = await read.issue()
     if (!data) throw new Error('榜单暂时无法读取')
-    await sdk.views.open('board', { issue: source.remember(data), tab: 'artists' })
+    navigation = info.protocols['standard-navigation'] === 1
+    await sdk.views.open('board', { issue: source.remember(data), tab: 'artists', ...(navigation && { navigation }) })
   })
   sdk.views.handle('board', {
-    async select(input) {
+    async select(input, window) {
       const { issue, tab, artist } = input as { issue: string; tab: string; artist?: string }
       await source.issue(issue)
       if (!charts.includes(tab)) throw new Error('未知榜单')
-      if (!artist) return { issue, tab }
-      const title = source.artists.get(issue + ':' + artist)
-      if (!title) throw new Error('未知歌手')
-      return { issue, tab, artist, title }
+      const state = { issue, tab, ...(navigation && { navigation }) }
+      if (!artist) return state
+      const row = source.artists.get(issue + ':' + artist)
+      if (!row || tab !== 'artists') throw new Error('未知歌手')
+      const { title, url } = row
+      if (!navigation) return { issue, tab, artist, title }
+      if (window !== page) {
+        page = window
+        avatars.clear()
+      }
+      const bio = artistProfile(artist, title)
+      let avatar = url && avatars.get(url)
+      if (url && !avatar) {
+        avatar = await sdk.views.referenceArtwork({ url }).catch(() => undefined)
+        if (avatar && page === window) avatars.set(url, avatar)
+      }
+      return { ...state, artist, title, ...(avatar && { avatar }), ...(bio && { bio }) }
     },
   })
   return source

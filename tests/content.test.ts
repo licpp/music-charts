@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { validateProtocolPayload } from '@bilimusic/plugin-sdk/contract'
 import type { Sdk } from '@bilimusic/plugin-sdk'
-import { chartSource, contentRow } from '../src/content'
+import { chartSource, contentRow, installContent } from '../src/content'
+import { artistProfile } from '../src/artistProfiles'
+import { openCharts } from '../src/open'
 import { listPlayback } from '../src/list-playback'
 import seed from '../src/generated/artist-index.json'
 import type { PagedIndex } from '../src/paged-feed'
@@ -29,6 +31,55 @@ function index() {
 }
 
 describe('standard and webview chart content', () => {
+  it.each([false, true])('uses only the return control supported by the host (navigation=%s)', async navigation => {
+    const data = structuredClone(seed) as PagedIndex
+    const artist = {
+      id: 'artist-b0d649d96e706a834bf215ca',
+      title: '孙燕姿',
+      rank: 1,
+      artworkUrl: 'https://p2.music.126.net/test/1.jpg',
+    }
+    const open = vi.fn()
+    const handle = vi.fn()
+    const referenceArtwork = vi.fn().mockResolvedValue('portrait')
+    const sdk = {
+      host: { getInfo: async () => ({ protocols: {
+        'standard-ui': 1,
+        'player.queue-entries': 1,
+        ...(navigation && { 'standard-navigation': 1 }),
+      } }) },
+      extensions: { provide: vi.fn() },
+      views: { open, handle, referenceArtwork },
+    } as unknown as Sdk
+    const source = installContent(sdk, {
+      issue: async () => data,
+      page: async () => [artist],
+      top: async () => undefined,
+    })
+    await openCharts(sdk)
+    const issue = source.remember(data)
+    const board = { issue, tab: 'artists', ...(navigation && { navigation }) }
+    expect(open).toHaveBeenCalledWith('board', board)
+    const { select } = handle.mock.calls[0][1]
+    const input = { issue, tab: 'artists', artist: artist.id }
+    await expect(select(input, 'page1')).rejects.toThrow('未知歌手')
+    await source.browse({ directory: issue + ':chart:artists', limit: 1 })
+    const detail = { ...board, title: artist.title, artist: artist.id }
+    if (navigation) {
+      const state = await select(input, 'page1')
+      expect(state).toEqual({ ...detail, avatar: 'portrait', bio: expect.stringContaining('新加坡') })
+      expect(artistProfile(artist.id, '另一个名字')).toBeUndefined()
+      expect(artistProfile('other', artist.title)).toBeUndefined()
+      expect(await select(input, 'page1')).toEqual(state)
+      expect(referenceArtwork).toHaveBeenCalledTimes(1)
+      referenceArtwork.mockRejectedValueOnce(new Error('unavailable'))
+      expect(await select(input, 'page2')).toEqual({ ...detail, bio: state.bio })
+    } else {
+      expect(await select(input, 'page1')).toEqual(detail)
+      expect(referenceArtwork).not.toHaveBeenCalled()
+    }
+    expect(await select({ issue, tab: 'artists' }, 'page1')).toEqual(board)
+  })
   it('shows the number of ranked recordings and the leading song, including older issues', () => {
     const row = { id: artist, rank: 2, title: '歌手甲', count: 8 }
     const directory = contentRow({ ...row, leadTitle: '歌名' }, artist, 'directory')

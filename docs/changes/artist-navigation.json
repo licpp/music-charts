@@ -1,0 +1,6 @@
+{
+  "version": "0.2.3",
+  "platforms": ["macos", "windows", "linux", "android", "ios"],
+  "summary": "歌手详情增加头像和可用的简介。支持标准页子导航时，点击顶部返回可回到歌手榜原来的位置。",
+  "host": "0.6.0"
+}

@@ -185,7 +185,14 @@ h2 {
 }
 
 .artist-heading { justify-content: start; }
-.artist-heading .cover { inline-size: 3.75rem; }
+.artist-heading .cover { flex: none; inline-size: 3.75rem; align-self: center; }
+.artist-copy { min-inline-size: 0; overflow-wrap: anywhere; }
+.artist-copy p {
+  margin: .25rem 0 0;
+  font-size: .875rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
 
 .featured { margin-block-end: .25rem; }
 
@@ -415,7 +422,7 @@ h2 {
   font-size: .875rem;
 }
 
-.back { margin-block-end: .4rem; }
+.back { margin-block-end: .4rem; color: var(--muted); }
 .load-more { margin-block-start: .75rem; }
 
 .sr-only {

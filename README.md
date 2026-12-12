@@ -16,7 +16,7 @@ pnpm test
 pnpm build
 ```
 
-`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.2.2.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`，也可用 `MUSIC_CHARTS_PREVIEW` 指定快照路径。预览文件、原始取样和导出的数据分片均保留在忽略目录。
+`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.2.3.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`，也可用 `MUSIC_CHARTS_PREVIEW` 指定快照路径。预览文件、原始取样和导出的数据分片均保留在忽略目录。
 
 ## 采集与核对
 
@@ -92,6 +92,6 @@ pnpm build
 
 0.2.0 起，榜单入口与索引缓存独立于 0.1.x，旧包继续使用 `data/` 下的原有文件。向 GitHub Pages 的 `data/standard/` 复制 `.local/release-feed-standard/pages/*.json` 与 `.local/release-feed-standard/parts/*.json`，保留已有摘要文件供旧索引和当前会话续页。分片就绪后替换 `latest.json`、`latest-v2.json`、`latest-v3.json`。单个输出须小于 512 KiB。快照、审核和采集归档留在本地。
 
-0.2.2 需要 BiliMusic 0.6.0 或更高版本。从探索打开标准列表，点击歌手查看作品，展开歌曲查看各榜名次和榜期，点击歌曲从当前位置整榜播放。使用插件命令“音乐榜 · 经典视图”查看榜源或使用旧版功能。旧宿主请保留 0.1.3，支持单曲播放和手选分 P。见 [播放与图标](docs/TODO.md)。
+0.2.3 需要 BiliMusic 0.6.0 或更高版本。从探索打开标准列表，点击歌手查看头像、简介和作品，支持标准页子导航的宿主可从详情返回原浏览位置。歌手简介使用包内核对过的公开音乐资料，歌手标识和名称均一致时显示。展开歌曲查看各榜名次和榜期，点击歌曲从当前位置整榜播放。使用插件命令“音乐榜 · 经典视图”查看榜源或使用旧版功能。旧宿主请保留 0.1.3，支持单曲播放和手选分 P。见 [播放与图标](docs/TODO.md)。
 
-`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.2.2`。市场元数据中的维护者为 `licpp`。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。
+`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.2.3`。市场元数据中的维护者为 `licpp`。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。

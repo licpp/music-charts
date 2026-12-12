@@ -13,11 +13,19 @@ const more = [
   ['billboard-hot-100', 'Billboard'],
 ]
 const items = (values: string[][]) => values.map(([id, label]) => ({ id, label }))
-type State = { issue: string; tab: string; artist?: string; title?: string }
+type State = {
+  issue: string
+  tab: string
+  navigation?: boolean
+  artist?: string
+  title?: string
+  avatar?: string
+  bio?: string
+}
 
 export default defineView<State>((root, initial) => {
   const update = (state: State) => {
-    const { issue, tab, artist, title } = state
+    const { issue, tab, artist, title, avatar, bio, navigation } = state
     const other = more.some(([id]) => tab === id)
     const select = (id: string) => ({ action: 'select', payload: { issue, tab: id === 'more' ? 'acg' : id } })
     const header = artist
@@ -25,8 +33,16 @@ export default defineView<State>((root, initial) => {
           element(
             'Stack',
             { direction: 'row', gap: 'medium', padding: 'small' },
-            element('Button', { label: '‹ 歌手榜', onPress: () => select('artists') }),
-            element('Text', { value: title ?? '', lines: 1 }),
+            ...(!navigation
+              ? [element('Button', { label: '‹ 歌手榜', tone: 'secondary', onPress: () => select('artists') })]
+              : []),
+            ...(avatar ? [element('Artwork', { artwork: avatar, shape: 'avatar', label: title ?? '歌手头像' })] : []),
+            element(
+              'Stack',
+              { direction: 'column', gap: 'small' },
+              element('Text', { value: title ?? '', lines: 1, tone: 'primary' }),
+              ...(bio ? [element('Text', { value: bio, tone: 'secondary', lines: 2 })] : []),
+            ),
           ),
         ]
       : [
@@ -42,7 +58,13 @@ export default defineView<State>((root, initial) => {
       snapshot,
       ranked: true,
       ...(tab === 'artists' && !artist
-        ? { onPress: (id: string) => ({ action: 'select', payload: { issue, tab, artist: id } }) }
+        ? {
+            onPress: (id: string) => ({
+              action: 'select',
+              payload: { issue, tab, artist: id },
+              ...(navigation && { navigation: 'push' }),
+            }),
+          }
         : {}),
     })
     root.replaceChildren(...header, list)

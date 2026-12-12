@@ -1,5 +1,6 @@
 import { view } from '@bilimusic/plugin-sdk/view'
 import { artistSubtitle, sourceRank, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
+import { artistProfile } from '../../artistProfiles'
 import { browserPreview, cover, createPageArtwork } from './artwork'
 import { button, el } from './dom'
 import { createListControls } from './list-controls'
@@ -192,7 +193,11 @@ function showArtist(artist: Artist, origin: HTMLButtonElement) {
   const songs = top?.rows ?? own(snapshot.artistSongs, artist.id)
   const portrait = own(snapshot.charts, 'artists')?.rows.find(row => row.id === artist.id)
   const intro = el('header', '', 'artist-heading')
-  intro.append(cover({ urls: [portrait?.artworkUrl], initial: artist.name, artist: artist.id }), heading)
+  const details = el('div', '', 'artist-copy')
+  details.append(heading)
+  const bio = artistProfile(artist.id, artist.name)
+  if (bio) details.append(el('p', bio))
+  intro.append(cover({ urls: [portrait?.artworkUrl], initial: artist.name, artist: artist.id }), details)
   const content = el('div')
   section.append(back, intro, content)
   artistPanel.append(section)
