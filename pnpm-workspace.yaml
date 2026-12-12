@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: true
+overrides:
+  '@bilimusic/plugin-sdk': file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz
+  '@bilimusic/plugin-tools': file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz

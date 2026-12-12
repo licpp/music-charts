@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "android",
+    "ios"
+  ],
+  "summary": "音乐榜接入标准页面、主题图标、整榜播放和手选分 P，另可打开经典视图。",
+  "host": "0.6.0",
+  "issue": "licpp/BiliMusic-Desktop#148"
+}

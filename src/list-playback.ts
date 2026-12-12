@@ -8,6 +8,7 @@ export type PlayResult = 'played' | 'missing' | 'limited'
 type WindowState = {
   version: number
   rows?: readonly Row[]
+  target?: Record<string, unknown>
   artist?: string
   tracks: Map<string, Track>
   play?: AbortController
@@ -16,7 +17,7 @@ type WindowState = {
 // The catalog.matchExternal SDK contract accepts at most 48 credited artists.
 const matchCreditLimit = 48
 
-function matchingCredits(row: Row, artist?: string) {
+export function matchingCredits(row: Row, artist?: string) {
   const credits = row.artists ?? []
   const selected = credits.slice(0, matchCreditLimit)
   if (credits.length > matchCreditLimit && artist && !selected.some(credit => credit.id === artist)) {
@@ -40,6 +41,7 @@ export function listPlayback(
   sdk: Sdk,
   getRows: (window: string, target: Record<string, unknown>) => readonly Row[] | undefined,
   hasView: (window: string) => boolean,
+  snapshot?: (window:string,target:Record<string,unknown>)=>string | undefined,
 ) {
   const windows = new Map<string, WindowState>()
   let retryAt = 0
@@ -65,6 +67,14 @@ export function listPlayback(
     const { signal } = controller
     state.play = controller
     try {
+      const directory=state.target && snapshot?.(window,state.target)
+      if(directory && (await sdk.host.getInfo({signal})).protocols?.['player.queue-entries']===1){
+        signal.throwIfAborted()
+        const sourceEntryId='r'+state.rows!.indexOf(row)
+        const suffix=manual?'/'+sourceEntryId+'-'+manual.source.videoId+'-'+manual.source.partId:''
+        await sdk.player.playList({snapshot:directory+suffix,sourceEntryId},{signal})
+        return 'played'
+      }
       let track = manual ?? state.tracks.get(id)
       if (!track) {
         if (retryAt > Date.now()) return 'limited'
@@ -130,6 +140,7 @@ export function listPlayback(
           throw new Error('榜单顺序已变更')
         }
         state.version = version
+        state.target=input
         state.rows = loadedRows
         state.artist = typeof input.chart !== 'string' && typeof input.artist === 'string' ? input.artist : undefined
         return null

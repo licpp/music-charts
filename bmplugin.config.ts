@@ -4,36 +4,73 @@ import { artworkPermissions } from './src/artwork.ts'
 export default defineBmpluginConfig({
   manifest: {
     id: 'licpp.music-charts',
+    hostApiVersion: 2,
+    minAppVersion: '0.6.0',
+    providers: [{ id: 'library', contract: 'bilimusic.content.browse', title: '音乐榜', version: 1 }],
     platforms: ['macos', 'windows', 'linux', 'android', 'ios'],
     permissions: [
-      'views.contribute', 'views.open',
+      'views.contribute',
+      { name: 'views.open', scope: { renderers: ['standard', 'webview'] } },
+      { name: 'extensions.provide', scope: { contracts: ['bilimusic.content.browse'] } },
       { name: 'catalog.search', scope: { providers: ['bilibili'], kinds: ['video'] } },
       { name: 'player.control', scope: { actions: ['play'] } },
       'player.read',
       { name: 'player.queue.write', scope: { actions: ['add'] } },
       { name: 'library.write', required: false, scope: { actions: ['playlist.add'] } },
       {
-        name: 'workspace.external', required: false,
-        scope: { origins: [
-          'https://y.qq.com', 'https://music.163.com', 'https://music.apple.com',
-          'https://www.kugou.com', 'https://www.officialcharts.com', 'https://www.billboard.com',
-          'https://www.billboard-japan.com', 'https://music.bilibili.com',
-          'https://www.rthk.hk', 'https://circlechart.kr',
-        ] },
+        name: 'workspace.external',
+        required: false,
+        scope: {
+          origins: [
+            'https://y.qq.com',
+            'https://music.163.com',
+            'https://music.apple.com',
+            'https://www.kugou.com',
+            'https://www.officialcharts.com',
+            'https://www.billboard.com',
+            'https://www.billboard-japan.com',
+            'https://music.bilibili.com',
+            'https://www.rthk.hk',
+            'https://circlechart.kr',
+          ],
+        },
       },
       {
         name: 'http.request',
-        scope: { allow: [
-          { origin: 'https://licpp.github.io', pathPrefix: '/music-charts/data/', methods: ['GET'] },
-          ...artworkPermissions,
-        ] },
+        scope: {
+          allow: [
+            { origin: 'https://licpp.github.io', pathPrefix: '/music-charts/data/', methods: ['GET'] },
+            ...artworkPermissions,
+          ],
+        },
       },
     ],
     contributes: {
-      slots: [{
-        id: 'charts', title: '音乐榜', placement: 'explore.cards', template: 'card',
-        command: 'open-charts',
-      }],
+      icons: [{ id: 'entry', entry: 'icons/entry.json', name: 'main' }],
+      views: [
+        {
+          id: 'board',
+          title: '音乐榜',
+          presentation: 'page',
+          renderer: 'standard',
+          registration: 'board',
+          uiEntry: 'code/board.js',
+          components: ['Tabs', 'Text', 'Button', 'TrackList'],
+          skeleton: 'list',
+          fallback: 'home',
+          icon: { kind: 'plugin', id: 'entry' },
+        },
+      ],
+      slots: [
+        {
+          id: 'charts',
+          title: '音乐榜',
+          placement: 'explore.cards',
+          template: 'card',
+          command: 'open-charts',
+          icon: { kind: 'plugin', id: 'entry' },
+        },
+      ],
     },
   },
   marketplace: {

@@ -2,6 +2,7 @@ import type { ArtworkRef, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { registerCommands } from 'virtual:bmplugin/commands'
 import { artworkCandidates } from './artwork'
 import { payloadObject, songActions } from './song-actions'
+import { installContent } from './content'
 import { listPlayback } from './list-playback'
 import { decodeCache, encodeCache } from './cache'
 import { downloadLatest } from './feed'
@@ -108,12 +109,18 @@ export function activate(sdk: Sdk): void {
     if (typeof artist === 'string' && /^artist-[a-f0-9]{24}$/.test(artist)) return 'artist:' + artist
   }
 
+  const content=installContent(sdk,{issue:getIssue,page:feed.chartPage,top:artistTop})
+
   const hasView = (window: string) => views.has(window)
   const playback = listPlayback(sdk, (window, target) => {
     const view = views.get(window)
     const key = view && listKey(target, view.data)
     if (key && key !== 'chart:artists') return view?.loaded.get(key)
-  }, hasView)
+  }, hasView,(window,target)=>{
+    const data=views.get(window)?.data
+    const key=data && listKey(target,data)
+    if(data && key) return content.remember(data)+':'+key
+  })
   const songs = songActions(sdk, hasView, playback.play)
   sdk.views.handle('home', {
     ...songs.handlers,

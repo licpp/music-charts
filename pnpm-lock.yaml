@@ -181,20 +181,33 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@bilimusic/plugin-sdk': file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz
+  '@bilimusic/plugin-tools': file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz
+
 importers:
 
   .:
     dependencies:
       '@bilimusic/plugin-sdk':
-        specifier: 1.1.0
-        version: 1.1.0
+        specifier: file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz
+        version: file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz
+      '@bilimusic/plugin-ui':
+        specifier: file:vendor/bilimusic-plugin-ui-1.0.0-standard.tgz
+        version: file:vendor/bilimusic-plugin-ui-1.0.0-standard.tgz(preact@11.3.0)
+      '@stablelib/sha256':
+        specifier: 2.0.3
+        version: 2.0.3
+      preact:
+        specifier: 11.3.0
+        version: 11.3.0
     devDependencies:
       '@bilimusic/plugin-tools':
-        specifier: 1.1.1
-        version: 1.1.1
+        specifier: file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz
+        version: file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz
       '@bilimusic/vite-bmplugin':
-        specifier: file:vendor/bilimusic-vite-bmplugin-0.1.0-quickjs.tgz
-        version: file:vendor/bilimusic-vite-bmplugin-0.1.0-quickjs.tgz(vite@8.4.1(@types/node@24.10.1)(esbuild@0.28.2))
+        specifier: file:vendor/bilimusic-vite-bmplugin-0.1.0-standard.tgz
+        version: file:vendor/bilimusic-vite-bmplugin-0.1.0-standard.tgz(vite@8.4.1(@types/node@24.10.1)(esbuild@0.28.2))
       '@types/node':
         specifier: 24.10.1
         version: 24.10.1
@@ -213,18 +226,29 @@ packages:
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
 
-  '@bilimusic/plugin-sdk@1.1.0':
-    resolution: {integrity: sha512-EkulQMAYvqTpFsvTklZPljot1mJrI3gtMeB+yHNWE8DoIYDhxQmPAHjNIAkGeZeIpFqdHuKihYFj3mZ5TULwpA==}
+  '@bilimusic/plugin-sdk@file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz':
+    resolution: {integrity: sha512-zvKR0uV3p1ON4TdSk/3we5jdzTqYuG42ALJwgcn++VknsL0leMM2QV1mMkabOKmyUwamgiYmJ7KKy9/uJNUAXw==, tarball: file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz}
+    version: 1.2.0
 
-  '@bilimusic/plugin-tools@1.1.1':
-    resolution: {integrity: sha512-7lz4VNLDjCVSxcKRMu9HUg+A2aIALXdC02VuVzu+YR6BIjd0NFdwbyTTYzvoC2DxLNt7K48xgMr95Mzw/f8EXg==}
+  '@bilimusic/plugin-tools@file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz':
+    resolution: {integrity: sha512-ldGN4M12RCypea2J9eYFBLEexD6bch9dseSSCUEmTD2meBU+AcoASBNMyGHnw0+l8t/Z37rLXZdUDsMu3j4hVw==, tarball: file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz}
+    version: 1.2.0
     engines: {node: '>=22'}
     hasBin: true
 
-  '@bilimusic/vite-bmplugin@file:vendor/bilimusic-vite-bmplugin-0.1.0-quickjs.tgz':
-    resolution: {integrity: sha512-iCXOqrG9s/Nq5UP2bOMI01boDAFOf+qwNXaGE2gw1x60Qu1uiDshKphpTqZ0mru4j76ttuAluwfwS8NOH1dJpQ==, tarball: file:vendor/bilimusic-vite-bmplugin-0.1.0-quickjs.tgz}
+  '@bilimusic/plugin-ui@file:vendor/bilimusic-plugin-ui-1.0.0-standard.tgz':
+    resolution: {integrity: sha512-i1lp81J6e7ni0M6ADlbcf2qIGCOiCurEXvXLqpH6BmgsKLoQCKjJMe6lwVs5ByehH5z/lJfmNcAzyTIXAknivQ==, tarball: file:vendor/bilimusic-plugin-ui-1.0.0-standard.tgz}
+    version: 1.0.0
+    peerDependencies:
+      preact: ^11.0.0
+    peerDependenciesMeta:
+      preact:
+        optional: true
+
+  '@bilimusic/vite-bmplugin@file:vendor/bilimusic-vite-bmplugin-0.1.0-standard.tgz':
+    resolution: {integrity: sha512-53Lp4kFHgj50vgeqRHhMB4dVhys+ydZiVvRqNrhzVhW5oBg1UiDDxFKBU78JIwBvGicqEI8uYM0ALcpzuNoQcQ==, tarball: file:vendor/bilimusic-vite-bmplugin-0.1.0-standard.tgz}
     version: 0.1.0
-    engines: {node: '>=24 <25'}
+    engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
       vite: ^8.0.0
@@ -404,6 +428,10 @@ packages:
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
 
+  '@remote-dom/polyfill@1.7.0':
+    resolution: {integrity: sha512-Ei18AW6IFLp+eOIshrOBO+ZO6ttnOHnG7U0gghz4MdOqoSFu1kDc3iVMFUK2+vfkrgUiBxK7WED+q4C728zQxw==}
+    engines: {node: '>=14.0.0'}
+
   '@rolldown/binding-android-arm-eabi@1.3.4':
     resolution: {integrity: sha512-xCW8CkL/ualx/SbYqeG9iK87lJCZGDQ0soE+kaORJ0Bd+pHALyE4qK7BStmEAyYWLEzZ3/biSIpA6/7GDFvzIg==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -507,6 +535,21 @@ packages:
 
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
+
+  '@stablelib/binary@2.0.1':
+    resolution: {integrity: sha512-U9iAO8lXgEDONsA0zPPSgcf3HUBNAqHiJmSHgZz62OvC3Hi2Bhc5kTnQ3S1/L+sthDTHtCMhcEiklmIly6uQ3w==}
+
+  '@stablelib/hash@2.0.0':
+    resolution: {integrity: sha512-u3WPSqGido8lwJuMcrBgM5K54LrPGhkWAdtsyccf7dGsLixAZUds77zOAbu7bvKPwQlmoByH0txBi5rTmEKuHg==}
+
+  '@stablelib/int@2.0.1':
+    resolution: {integrity: sha512-Ht63fQp3wz/F8U4AlXEPb7hfJOIILs8Lq55jgtD7KueWtyjhVuzcsGLSTAWtZs3XJDZYdF1WcSKn+kBtbzupww==}
+
+  '@stablelib/sha256@2.0.3':
+    resolution: {integrity: sha512-vs5f+iS+BMwqE1JVHn/gTs+Ajadl8Z14DnAar0Yy5mOkR6cY7gLlkGfCeOA2577LptKzY2/1FLOzB+SmCp5dnw==}
+
+  '@stablelib/wipe@2.0.1':
+    resolution: {integrity: sha512-1eU2K9EgOcV4qc9jcP6G72xxZxEm5PfeI5H55l08W95b4oRJaqhmlWRc4xZAm6IVSKhVNxMi66V67hCzzuMTAg==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -684,6 +727,14 @@ packages:
     resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
     engines: {node: ^10 || ^12 || >=14}
 
+  preact@11.3.0:
+    resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
+    peerDependencies:
+      preact-render-to-string: '>=6.7.0'
+    peerDependenciesMeta:
+      preact-render-to-string:
+        optional: true
+
   rolldown@1.3.4:
     resolution: {integrity: sha512-p2rq4bfBmF0M6yaR8+A89fbkBQynZI2fxUW4G07eq9kpctAkpo7q5BZ4X4Mo4XZ7HHROu33cX9PeopUFN6u+2Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -822,20 +873,26 @@ snapshots:
       package-manager-detector: 1.10.0
       tinyexec: 1.5.1
 
-  '@bilimusic/plugin-sdk@1.1.0': {}
+  '@bilimusic/plugin-sdk@file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz': {}
 
-  '@bilimusic/plugin-tools@1.1.1':
+  '@bilimusic/plugin-tools@file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz':
     dependencies:
-      '@bilimusic/plugin-sdk': 1.1.0
+      '@bilimusic/plugin-sdk': file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz
       '@iconify/utils': 3.1.7
       esbuild: 0.28.2
       saxes: 6.0.0
       svgpath: 2.6.0
 
-  '@bilimusic/vite-bmplugin@file:vendor/bilimusic-vite-bmplugin-0.1.0-quickjs.tgz(vite@8.4.1(@types/node@24.10.1)(esbuild@0.28.2))':
+  '@bilimusic/plugin-ui@file:vendor/bilimusic-plugin-ui-1.0.0-standard.tgz(preact@11.3.0)':
     dependencies:
-      '@bilimusic/plugin-sdk': 1.1.0
-      '@bilimusic/plugin-tools': 1.1.1
+      '@remote-dom/polyfill': 1.7.0
+    optionalDependencies:
+      preact: 11.3.0
+
+  '@bilimusic/vite-bmplugin@file:vendor/bilimusic-vite-bmplugin-0.1.0-standard.tgz(vite@8.4.1(@types/node@24.10.1)(esbuild@0.28.2))':
+    dependencies:
+      '@bilimusic/plugin-sdk': file:vendor/bilimusic-plugin-sdk-1.2.0-standard.tgz
+      '@bilimusic/plugin-tools': file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz
       vite: 8.4.1(@types/node@24.10.1)(esbuild@0.28.2)
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -935,6 +992,8 @@ snapshots:
 
   '@oxc-project/types@0.160.0': {}
 
+  '@remote-dom/polyfill@1.7.0': {}
+
   '@rolldown/binding-android-arm-eabi@1.3.4':
     optional: true
 
@@ -986,6 +1045,22 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.2': {}
+
+  '@stablelib/binary@2.0.1':
+    dependencies:
+      '@stablelib/int': 2.0.1
+
+  '@stablelib/hash@2.0.0': {}
+
+  '@stablelib/int@2.0.1': {}
+
+  '@stablelib/sha256@2.0.3':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/hash': 2.0.0
+      '@stablelib/wipe': 2.0.1
+
+  '@stablelib/wipe@2.0.1': {}
 
   '@types/chai@5.2.3':
     dependencies:
@@ -1134,6 +1209,8 @@ snapshots:
       nanoid: 3.3.20
       picocolors: 1.1.1
       source-map-js: 1.3.0
+
+  preact@11.3.0: {}
 
   rolldown@1.3.4:
     dependencies:

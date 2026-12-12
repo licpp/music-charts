@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-使用 Node 24、pnpm 12 和 Python 3.9 以上版本。构建锁定 [vendor](vendor/) 中的 Vite 适配器。它基于 `cec352c`，包含 WebView 目标去重、QuickJS 模块打包和命令参数绑定修复。上游草稿 PR 包含相同的三项修复，提交为 `db7cc2711d3067097915361d6dfe4a27a8107f3e`。 [Sunsy30/bilimusic-plugin#44](https://github.com/Sunsy30/bilimusic-plugin/pull/44)
+使用 Node 24、pnpm 12 和 Python 3.9 以上版本。构建锁定 [vendor](vendor/) 中的候选包。SDK、CLI 和标准界面包基于 [宿主 9dc44af1](https://github.com/licpp/BiliMusic-Desktop/commit/9dc44af1)。Vite 适配器基于 [Sunsy30/bilimusic-plugin](https://github.com/Sunsy30/bilimusic-plugin) 的 5ff3493，含标准页构建支持，尚未发布到 npm。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -16,7 +16,7 @@ pnpm test
 pnpm build
 ```
 
-`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.1.3.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`，也可用 `MUSIC_CHARTS_PREVIEW` 指定快照路径。预览文件、原始取样和导出的数据分片均保留在忽略目录。
+`pnpm build` 直接生成 `dist/plugin/production/licpp.music-charts-0.2.0.bmplugin`。浏览器预览使用 `.local/current-preview.json`。执行 `pnpm dev` 后访问 `/src/views/home/`，也可用 `MUSIC_CHARTS_PREVIEW` 指定快照路径。预览文件、原始取样和导出的数据分片均保留在忽略目录。
 
 ## 采集与核对
 
@@ -92,6 +92,6 @@ pnpm build
 
 向 GitHub Pages 的 `data/` 复制 `.local/release-feed/pages/*.json` 与 `.local/release-feed/parts/*.json`，保留已有摘要文件供旧索引和当前会话续页。分片就绪后替换 `latest.json`、`latest-v2.json`、`latest-v3.json`。单个输出须小于 512 KiB。快照、审核和采集归档留在本地。
 
-旧版宿主支持点击播放单曲和手选分 P。整榜队列与推荐入口矢量图标的宿主接入条件见 [TODO](docs/TODO.md)。
+0.2.0 需要 BiliMusic 0.6.0 或更高版本。从探索打开标准列表，点击歌曲从当前位置整榜播放。使用插件命令“音乐榜 · 经典视图”查看榜源或使用旧版功能。旧宿主请保留 0.1.3，支持单曲播放和手选分 P。见 [播放与图标](docs/TODO.md)。
 
-`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.1.3`。市场元数据中的维护者为 `licpp`。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。
+`pnpm plugin:publish --dry-run --registry-dir <registry>` 核对本地包与作者元数据。目标 Release tag 为 `plugin-licpp.music-charts-v0.2.0`。市场元数据中的维护者为 `licpp`。包声明 macOS、Windows、Linux、Android 和 iOS，原生安装证据限 macOS。

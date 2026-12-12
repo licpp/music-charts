@@ -1,0 +1,98 @@
+import { createHash } from 'node:crypto'
+import { describe, expect, it, vi } from 'vitest'
+import { validateProtocolPayload } from '@bilimusic/plugin-sdk/contract'
+import type { Sdk } from '@bilimusic/plugin-sdk'
+import { chartSource, contentRow } from '../src/content'
+import { listPlayback } from '../src/list-playback'
+import seed from '../src/generated/artist-index.json'
+import type { PagedIndex } from '../src/paged-feed'
+import type { Row } from '../src/snapshot'
+
+const artist = 'artist-' + 'a'.repeat(24)
+const makeRow = (index: number): Row => ({
+  id: 'same-recording',
+  title: '同一录音',
+  rank: index + 1,
+  artists: [{ id: artist, name: '表演者' }],
+})
+const rows = Array.from({ length: 51 }, (_, i) => ({ ...makeRow(i), ...(i >= 49 && { tiedRank: 50 }) }))
+
+function index() {
+  const data = structuredClone(seed) as PagedIndex
+  data.charts.mandarin.count = 758
+  const page = vi.fn(async (_issue: PagedIndex, _key: string, offset: number) =>
+    Array.from({ length: Math.min(40, 758 - offset) }, (_, i) => makeRow(offset + i)),
+  )
+  const source = chartSource({ issue: async () => data, page, top: async () => ({ rows, sources: [] }) })
+  const prefix = source.remember(data)
+  return { source, page, chart: prefix + ':chart:mandarin', top: prefix + ':artist:' + artist }
+}
+
+describe('standard and webview chart content', () => {
+  it('reads 40 visible rows, checks all 758 positions and jumps directly to the last page', async () => {
+    const { source, page, chart: directory } = index()
+    const read = async (orderOffset?: number) =>
+      validateProtocolPayload('BrowseResult', await source.browse({ directory, orderOffset }))
+    const first = await read()
+    expect(first.items).toHaveLength(40)
+    const ids = [...first.order!.ids]
+    while (ids.length < first.total!) ids.push(...(await read(ids.length)).order!.ids)
+    expect(new Set(ids).size).toBe(758)
+    expect(createHash('sha256').update(JSON.stringify(ids)).digest('hex')).toBe(first.order!.digest)
+    expect(page).toHaveBeenCalledTimes(1)
+    const last = await source.browse({ directory, entries: ['r757', 'r756'], limit: 2 })
+    expect(last.items.map((row) => row.rank)).toEqual([758, 757])
+    expect(page.mock.calls.map((call) => call[2])).toEqual([0, 720])
+    await expect(source.browse({ directory, listRevision: 'old' })).rejects.toThrow()
+    await expect(source.browse({ directory, entries: ['r758'] })).rejects.toThrow()
+  })
+  it('retains every occurrence at rank 50, including the next page', async () => {
+    const { source, top: directory } = index()
+    const first = await source.browse({ directory })
+    const tail = await source.browse({ directory, cursor: first.next, listRevision: first.listRevision })
+    expect(tail.items.slice(-2).map((row) => [row.rank, row.sourceEntryId])).toEqual([
+      [50, 'r49'],
+      [50, 'r50'],
+    ])
+    expect(tail.next).toBeUndefined()
+  })
+  it('displays full credits while matching with up to 48 names including the selected artist', () => {
+    const artists = Array.from({ length: 80 }, (_, i) => ({ id: String(i), name: '歌手' + i }))
+    const entry = contentRow({ ...rows[0], artists }, 'r0', '79')
+    expect(entry.artists).toHaveLength(48)
+    expect(entry.artists?.at(-1)).toBe('歌手79')
+    expect(entry.artistCredit?.split(' / ')).toHaveLength(80)
+  })
+  it('uses the same position and manual part in the host queue after the webview closes', async () => {
+    const { source, top } = index()
+    const playList = vi.fn(async () => ({}))
+    const sdk = {
+      host: { getInfo: async () => ({ protocols: { 'player.queue-entries': 1 } }) },
+      player: { playList },
+    } as unknown as Sdk
+    const playback = listPlayback(
+      sdk,
+      () => rows,
+      () => true,
+      () => top,
+    )
+    playback.handlers.listUpdate({ list: 1, loaded: rows.length, artist }, 'view')
+    await playback.play('view', 1, rows[0].id, {
+      ref: 'ref',
+      title: 'title',
+      source: { provider: 'bilibili', videoId: 'BV1234567890', partId: '9' },
+    })
+    playback.reset('view')
+    const call = vi.mocked(sdk.player.playList).mock.calls[0][0]
+    const result = await source.browse({ directory: call.snapshot })
+    expect(call.sourceEntryId).toBe('r0')
+    expect(result.items[0].playback).toEqual({
+      kind: 'source',
+      source: { provider: 'bilibili', videoId: 'BV1234567890', partId: '9' },
+    })
+    expect(result.items[1].playback?.kind).toBe('match')
+    for (const suffix of ['/r51-BV1234567890-9', '/r0-BV1234567890-9/other', '/']) {
+      await expect(source.browse({ directory: top + suffix })).rejects.toThrow()
+    }
+  })
+})
