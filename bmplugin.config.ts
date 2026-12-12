@@ -55,7 +55,7 @@ export default defineBmpluginConfig({
           renderer: 'standard',
           registration: 'board',
           uiEntry: 'code/board.js',
-          components: ['Tabs', 'Text', 'Button', 'TrackList'],
+          components: ['Stack', 'Tabs', 'Text', 'Button', 'TrackList'],
           skeleton: 'list',
           fallback: 'home',
           icon: { kind: 'plugin', id: 'entry' },

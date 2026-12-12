@@ -26,6 +26,20 @@ export function revision(data: Issue) {
   return data.week + '-' + ('version' in data ? data.version : 1) + '-' + (data.artworkRevision ?? 0)
 }
 
+// The standard list shows the subtitle in the expanded row. Keep the match
+// request independent of display text, and only include complete rankings.
+function sourceRanks(row: Row) {
+  let subtitle = ''
+  for (const entry of row.evidence ?? []) {
+    const name = typeof entry.label === 'string' && entry.label.trim() ? entry.label : entry.source
+    const label = name.replace(/[\r\n\0]+/g, ' ').trim()
+    const line = label + ' · 第 ' + entry.rank + ' 名'
+    const next = subtitle ? subtitle + '\n' + line : line
+    if (next.length <= 512) subtitle = next
+  }
+  return subtitle
+}
+
 export function contentRow(row: Row, id: string, artist?: string): ContentEntry {
   const urls = artworkCandidates([row.artworkUrl, ...(row.artworkFallbacks ?? [])], 'thumbnail')
   const display = {
@@ -38,12 +52,14 @@ export function contentRow(row: Row, id: string, artist?: string): ContentEntry 
     const subtitle = artistSubtitle(row)
     return { ...display, directory: 'artist:' + row.id, ...(subtitle ? { subtitle } : {}) }
   }
+  const subtitle = sourceRanks(row)
   const artists = matchingCredits(row, artist)
   const credit = row.artists?.map((item) => item.name).join(' / ')
   const duration = row.durationMs ? { durationMs: row.durationMs } : {}
   return {
     ...display,
     artists,
+    ...(subtitle ? { subtitle } : {}),
     ...duration,
     ...(credit && credit.length <= 8192 ? { artistCredit: credit } : {}),
     playback: { kind: 'match', title: row.title, artists, ...duration },

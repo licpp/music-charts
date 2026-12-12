@@ -1,0 +1,6 @@
+{
+  "version": "0.2.1",
+  "platforms": ["macos", "windows", "linux", "android", "ios"],
+  "summary": "修复点击歌手时页面更新失败的问题，展开歌曲可查看各榜名次。",
+  "host": "0.6.0"
+}

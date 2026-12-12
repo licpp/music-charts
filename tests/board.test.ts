@@ -1,0 +1,31 @@
+import { expect, it } from 'vitest'
+import { validateProtocolPayload } from '@bilimusic/plugin-sdk/contract'
+import config from '../bmplugin.config'
+import board from '../src/ui/board'
+
+it('declares every component used when entering and leaving an artist page', async () => {
+  const view = config.manifest.contributes?.views?.find((view) => view.id === 'board')
+  const components = view && 'components' in view ? view.components : []
+  const initial = { issue: '2026-12-11-3-1', tab: 'artists' }
+  const ui = await board('board', initial)
+  async function send(message: unknown) {
+    let result = await ui(message)
+    const lists: string[] = []
+    while (result && typeof result === 'object' && 'batch' in result && result.batch) {
+      const { page, sequence, revision, changes } = validateProtocolPayload('StandardBatch', result.batch)
+      for (const change of changes) {
+        if (change.kind !== 'create' && change.kind !== 'update') continue
+        expect(components).toContain(change.value.component)
+        if (change.value.component === 'TrackList') lists.push(change.value.props.snapshot)
+      }
+      result = await ui({ kind: 'ack', page, sequence, revision })
+    }
+    return lists
+  }
+  const artist = 'artist-' + 'a'.repeat(24)
+  expect(await send({ kind: 'open' })).toContain(initial.issue + ':chart:artists')
+  expect(await send({ kind: 'state', value: { ...initial, artist, title: '歌手甲' } })).toContain(
+    initial.issue + ':artist:' + artist,
+  )
+  expect(await send({ kind: 'state', value: initial })).toContain(initial.issue + ':chart:artists')
+})

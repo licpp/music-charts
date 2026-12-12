@@ -36,6 +36,18 @@ describe('standard and webview chart content', () => {
     expect(contentRow(row, artist, 'directory').subtitle).toBe('8 首上榜')
     expect(contentRow({ ...row, count: undefined }, artist, 'directory')).not.toHaveProperty('subtitle')
   })
+  it('keeps per-source ranks out of playback metadata in charts and artist lists', () => {
+    const base = { source: 'A', label: '榜单甲', url: '', rank: 8, issue: '', depth: 100, sourceId: '1', family: 'a' }
+    const evidence = [base, { ...base, source: '榜单乙', label: '', rank: 12 }]
+    for (const directory of [undefined, artist]) {
+      const plain = contentRow(rows[0], 'r0', directory)
+      const entry = contentRow({ ...rows[0], evidence }, 'r0', directory)
+      expect(validateProtocolPayload('ContentEntry', entry)).toEqual({
+        ...plain,
+        subtitle: '榜单甲 · 第 8 名\n榜单乙 · 第 12 名',
+      })
+    }
+  })
   it('reads 40 visible rows, checks all 758 positions and jumps directly to the last page', async () => {
     const { source, page, chart: directory } = index()
     const read = async (orderOffset?: number) =>
