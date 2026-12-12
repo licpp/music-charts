@@ -1,0 +1,11 @@
+{
+  "version": "0.2.0",
+  "platforms": [
+    "windows",
+    "macos",
+    "linux"
+  ],
+  "summary": "同步支持目录别名和 Windows 短路径的插件构建工具，音乐榜安装包内容保持不变。",
+  "host": "0.6.0",
+  "issue": "licpp/BiliMusic-Desktop#148"
+}

@@ -231,7 +231,7 @@ packages:
     version: 1.2.0
 
   '@bilimusic/plugin-tools@file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz':
-    resolution: {integrity: sha512-ldGN4M12RCypea2J9eYFBLEexD6bch9dseSSCUEmTD2meBU+AcoASBNMyGHnw0+l8t/Z37rLXZdUDsMu3j4hVw==, tarball: file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz}
+    resolution: {integrity: sha512-DXo+zBO3xPrdVOql0ydzgXNqOAwPnkcLRCUYe5FYwd0bViGFUsorfwCc6LSWqAQKu/CNp9xHqVFlcSjlYHgA8Q==, tarball: file:vendor/bilimusic-plugin-tools-1.2.0-standard.tgz}
     version: 1.2.0
     engines: {node: '>=22'}
     hasBin: true

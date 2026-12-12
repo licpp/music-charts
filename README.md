@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-使用 Node 24、pnpm 12 和 Python 3.9 以上版本。构建锁定 [vendor](vendor/) 中的候选包。SDK、CLI 和标准界面包基于 [宿主 9dc44af1](https://github.com/licpp/BiliMusic-Desktop/commit/9dc44af1)。Vite 适配器基于 [Sunsy30/bilimusic-plugin](https://github.com/Sunsy30/bilimusic-plugin) 的 5ff3493，含标准页构建支持，尚未发布到 npm。
+使用 Node 24、pnpm 12 和 Python 3.9 以上版本。构建锁定 [vendor](vendor/) 中的候选包。SDK、CLI 和标准界面包基于 [宿主 e52c7d06](https://github.com/licpp/BiliMusic-Desktop/commit/e52c7d06)。Vite 适配器基于 [Sunsy30/bilimusic-plugin](https://github.com/Sunsy30/bilimusic-plugin) 的 5ff3493，含标准页构建支持，尚未发布到 npm。
 
 ```sh
 pnpm install --frozen-lockfile
