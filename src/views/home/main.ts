@@ -1,5 +1,6 @@
 import { view } from '@bilimusic/plugin-sdk/view'
-import { artistSubtitle, sourceRank, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
+import { rankGroups } from '../../rankDetails'
+import { artistSubtitle, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
 import { portraitCandidates } from '../../artwork'
 import { artistProfile } from '../../artistProfiles'
 import { browserPreview, cover, createPageArtwork } from './artwork'
@@ -280,19 +281,26 @@ function movementFor(delta: number) {
 
 let nextDetailsId = 0
 
-function rowDetails(row: Row) {
-  const body = el('ul', '', 'evidence')
+function rowDetails(row: Row, currentArtist?: string) {
+  const body = el('div', '', 'evidence')
   body.id = 'song-sources-' + ++nextDetailsId
   body.hidden = true
-  for (const entry of row.evidence ?? []) {
-    const item = el('li')
-    const { label: name, rank, date } = sourceRank(entry)
-    const label = safeSource(entry.url) ? sourceLink(name, entry.source, entry.url) : el('span', name)
-    label.querySelector('button')?.setAttribute('aria-label', '打开原榜：' + name)
-    if (label instanceof HTMLAnchorElement) label.setAttribute('aria-label', '打开原榜：' + name)
-    item.append(label, el('span', rank, 'source-rank'))
-    if (date) item.append(el('time', date, 'source-issue'))
-    body.append(item)
+  for (const group of rankGroups(row, currentArtist)) {
+    const section = el('section', '', group.personal ? 'personal-ranks' : 'public-ranks')
+    const heading = el('h3', group.title)
+    const list = el('ul')
+    if (!group.personal) heading.append(el('span', '名次'), el('span', '榜期'))
+    for (const { entry, label: name, rank, date } of group.items) {
+      const item = el('li')
+      const label = safeSource(entry.url) ? sourceLink(name, entry.source, entry.url) : el('span', name)
+      const action = label instanceof HTMLAnchorElement ? label : label.querySelector('button')
+      action?.setAttribute('aria-label', '打开' + group.title + ' · ' + name)
+      item.append(label, el('span', rank, 'source-rank'))
+      if (date) item.append(el('time', date, 'source-issue'))
+      list.append(item)
+    }
+    section.append(heading, list)
+    body.append(section)
   }
   const control = button('', () => toggleDetails(Boolean(body.hidden)), 'action details-toggle')
   function toggleDetails(open: boolean) {
@@ -389,7 +397,7 @@ function rankItem(
   const title = el('h3', '', 'track')
   const feedback = el('span', '', 'sr-only')
   feedback.setAttribute('role', 'status')
-  const details = playback && row.evidence?.length ? rowDetails(row) : undefined
+  const details = playback && row.evidence?.length ? rowDetails(row, currentArtist) : undefined
   const action = playback
     ? button(row.title, () => { void playback.play(item, feedback, row, action) }, 'track-link')
     : artistLink({ id: row.id, name: row.title }, 'track-link')

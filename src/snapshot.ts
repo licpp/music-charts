@@ -37,7 +37,7 @@ export function sourceRank(entry: Evidence) {
 }
 
 export function artistSubtitle(row: Row) {
-  const count = row.count ? row.count + ' 首上榜' : ''
+  const count = row.count ? '本期上榜 ' + row.count + ' 首' : ''
   const title = typeof row.leadTitle === 'string' && row.leadTitle.length <= 160 ? row.leadTitle : ''
   return [count, title].filter(Boolean).join(' · ')
 }

@@ -89,8 +89,8 @@ describe('standard and webview chart content', () => {
   it('shows the number of ranked recordings and the leading song, including older issues', () => {
     const row = { id: artist, rank: 2, title: '歌手甲', count: 8 }
     const directory = contentRow({ ...row, leadTitle: '歌名' }, artist, 'directory')
-    expect(validateProtocolPayload('ContentEntry', directory).subtitle).toBe('8 首上榜 · 歌名')
-    expect(contentRow(row, artist, 'directory').subtitle).toBe('8 首上榜')
+    expect(validateProtocolPayload('ContentEntry', directory).subtitle).toBe('本期上榜 8 首 · 歌名')
+    expect(contentRow(row, artist, 'directory').subtitle).toBe('本期上榜 8 首')
     expect(contentRow({ ...row, count: undefined }, artist, 'directory')).not.toHaveProperty('subtitle')
   })
   it('keeps per-source ranks out of playback metadata in charts and artist lists', () => {
@@ -101,15 +101,37 @@ describe('standard and webview chart content', () => {
       const entry = contentRow({ ...rows[0], evidence }, 'r0', directory)
       expect(validateProtocolPayload('ContentEntry', entry)).toEqual({
         ...plain,
-        subtitle: '榜单甲\t第 8 名\t2026-12-10\n榜单乙\t第 12 名\t2026-12-11',
+        subtitle: '# 公共榜单\t名次\t榜期\n榜单甲\t第 8 名\t2026-12-10\n榜单乙\t第 12 名\t2026-12-11',
       })
     }
   })
   it('preserves three fields without inventing a missing date or cutting a row in half', () => {
     const item = { source: 'A', label: '榜\t单\r\n甲', url: '', rank: 8, issue: '', depth: 100, sourceId: '1', family: 'a' }
-    const evidence = [item, { ...item, label: '异常日期', issue: '2026-02-31' }, { ...item, label: '榜'.repeat(510) }]
+    const evidence = [item, { ...item, source: 'B', label: '异常日期', issue: '2026-02-31' }, { ...item, source: 'C', label: '榜'.repeat(510) }]
     const entry = contentRow({ ...rows[0], evidence }, 'r0')
-    expect(validateProtocolPayload('ContentEntry', entry).subtitle).toEqual('榜 单 甲\t第 8 名\t\n异常日期\t第 8 名\t')
+    expect(validateProtocolPayload('ContentEntry', entry).subtitle).toEqual('# 公共榜单\t名次\t榜期\n榜 单 甲\t第 8 名\t\n异常日期\t第 8 名\t')
+  })
+  it('separates dated public positions from the current artist’s personal lists, even on the same platform', () => {
+    const base = { source: 'qq-artist-x', label: 'QQ 音乐热门歌曲', url: '', rank: 1, issue: '2026-12-11', depth: 50, sourceId: '1', family: 'tme' }
+    const chart = { ...base, source: 'qq-hot', label: 'QQ 音乐热歌榜', rank: 103 }
+    const duet = { ...rows[0], artists: [{ id: 'other', name: '合作者' }, { id: artist, name: '孙燕姿' }] }
+    const subtitle = (evidence: typeof base[]) =>
+      validateProtocolPayload('ContentEntry', contentRow({ ...duet, evidence }, 'r0', artist)).subtitle
+    const personal = '# 孙燕姿的热门歌曲\t名次\t\nQQ 音乐\t第 1 名\t'
+    const publicList = '# 公共榜单\t名次\t榜期\nQQ 音乐热歌榜\t第 103 名\t2026-12-11'
+    expect(subtitle([base, chart])).toBe(publicList + '\n' + personal)
+    expect(subtitle([base])).toBe(personal)
+    const other = { ...base, source: 'netease-artist-123', rank: 16 }
+    expect(subtitle([base, other])).toBe(subtitle([other, base]))
+    expect(subtitle([base, other])).toContain('网易云音乐\t第 16 名\t\nQQ 音乐\t第 1 名')
+    expect(subtitle([chart])).toBe(publicList)
+    expect(subtitle([])).toBeUndefined()
+    const duplicate = { ...base, sourceId: 'alternate', rank: 7 }
+    expect(subtitle([duplicate, base])).toBe(personal)
+    expect(subtitle([base, duplicate])).toBe(personal)
+    const earlier = { ...chart, issue: '2026-12-10' }
+    expect(subtitle([chart, earlier])).toContain('2026-12-10')
+    expect(subtitle([...Array.from({ length: 40 }, (_, i) => ({ ...chart, source: 'chart-' + i })), base])).toMatch(/孙燕姿的热门歌曲.*\nQQ 音乐\t第 1 名\t$/)
   })
   it('reads 40 visible rows, checks all 758 positions and jumps directly to the last page', async () => {
     const { source, page, chart: directory } = index()

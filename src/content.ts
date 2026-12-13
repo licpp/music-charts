@@ -5,7 +5,8 @@ import { artistProfile } from './artistProfiles'
 import { artworkCandidates, portraitCandidates } from './artwork'
 import { matchingCredits } from './list-playback'
 import type { PagedIndex } from './paged-feed'
-import { artistSubtitle, sourceRank, rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
+import { rankSubtitle } from './rankDetails'
+import { artistSubtitle, rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
 
 type Issue = Snapshot | PagedIndex
 type Read = {
@@ -27,19 +28,6 @@ export function revision(data: Issue) {
   return data.week + '-' + ('version' in data ? data.version : 1) + '-' + (data.artworkRevision ?? 0)
 }
 
-// Send complete TSV rows as ordinary text so older standard pages can
-// still display them. A missing issue leaves the third field empty.
-function sourceRanks(row: Row) {
-  let subtitle = ''
-  for (const entry of row.evidence ?? []) {
-    const { label, rank, date } = sourceRank(entry)
-    const line = [label, rank, date].join('\t')
-    const next = subtitle ? subtitle + '\n' + line : line
-    if (next.length <= 512) subtitle = next
-  }
-  return subtitle
-}
-
 export function contentRow(row: Row, id: string, artist?: string): ContentEntry {
   const urls = artworkCandidates([row.artworkUrl, ...(row.artworkFallbacks ?? [])], 'thumbnail')
   const display = {
@@ -52,7 +40,7 @@ export function contentRow(row: Row, id: string, artist?: string): ContentEntry 
     const subtitle = artistSubtitle(row)
     return { ...display, directory: 'artist:' + row.id, ...(subtitle ? { subtitle } : {}) }
   }
-  const subtitle = sourceRanks(row)
+  const subtitle = rankSubtitle(row, artist)
   const artists = matchingCredits(row, artist)
   const credit = row.artists?.map((item) => item.name).join(' / ')
   const duration = row.durationMs ? { durationMs: row.durationMs } : {}

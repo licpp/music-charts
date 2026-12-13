@@ -368,7 +368,7 @@ h2 {
 
 .evidence {
   display: grid;
-  row-gap: .25rem;
+  gap: .625rem;
   padding-block: .5rem;
   color: var(--text);
   font-size: .8125rem;
@@ -376,7 +376,33 @@ h2 {
 }
 
 .rank-row .evidence { grid-column: 1 / -1; cursor: auto; }
-.evidence li {
+.evidence section { min-width: 0; }
+.evidence section + section {
+  border-top: 1px solid var(--surface);
+  padding-top: .875rem;
+}
+.evidence h3 {
+  font-size: 1em;
+  font-weight: 650;
+  margin-block-end: .25rem;
+  line-height: 1.5;
+}
+.evidence ul { list-style: none; padding: 0; margin: 0; }
+.public-ranks h3 span { color: var(--muted); text-align: end; font-weight: 400; }
+.personal-ranks ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.9em), 1fr));
+  row-gap: .5rem;
+}
+.personal-ranks li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-inline: .125rem;
+}
+.personal-ranks .source-rank { font-size: 1.125em; }
+.personal-ranks .action { justify-content: center; }
+.public-ranks h3, .public-ranks li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 4.75em 6.5em;
   align-items: center;
@@ -397,7 +423,7 @@ h2 {
 .evidence .action:hover { text-decoration: underline; }
 @media (max-width: 360px) {
   .evidence { font-size: .75rem; }
-  .evidence li { column-gap: .375rem; }
+  .public-ranks li, .public-ranks h3 { column-gap: .375rem; }
 }
 
 .action-group { display: inline; }
