@@ -7,7 +7,7 @@ type Group = { title: string; personal: boolean; items: Item[] }
 // supply public charts, so neither its family nor its display name identifies a list.
 const platforms = new Map([['qq', 'QQ 音乐'], ['netease', '网易云音乐'], ['apple', 'Apple Music']])
 
-export function rankGroups(row: Row, artist?: string): Group[] {
+export function rankGroups(row: Row): Group[] {
   const charts: Item[] = []
   const personal: Item[] = []
   // A recording can appear under multiple release IDs in one list.
@@ -30,21 +30,19 @@ export function rankGroups(row: Row, artist?: string): Group[] {
     }
   }
   const groups: Group[] = []
-  if (charts.length) groups.push({ title: '公共榜单', personal: false, items: charts })
+  if (charts.length) groups.push({ title: '平台榜单', personal: false, items: charts })
   if (personal.length) {
     // Keep providers in the same position as the listener opens adjacent songs.
     personal.sort((a, b) => a.entry.source < b.entry.source ? -1 : a.entry.source > b.entry.source ? 1 : 0)
-    const name = row.artists?.find(a => a.id === artist)?.name.replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim()
-    const title = name && name.length <= 60 ? name + '的热门歌曲' : '歌手热门歌曲'
-    groups.push({ title, personal: true, items: personal })
+    groups.push({ title: '歌手热门歌曲', personal: true, items: personal })
   }
   return groups
 }
 
 // Keep three cells per row for existing standard pages. New hosts also
 // recognize a heading and can collapse the unused note column.
-export function rankSubtitle(row: Row, artist?: string) {
-  const blocks = rankGroups(row, artist).map(group => ({
+export function rankSubtitle(row: Row) {
+  const blocks = rankGroups(row).map(group => ({
     heading: '# ' + group.title + '\t名次\t' + (group.personal ? '' : '榜期'),
     lines: group.items.map(item => [item.label, item.rank, item.date].join('\t')),
     accepted: [] as string[],

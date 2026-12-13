@@ -282,11 +282,11 @@ function movementFor(delta: number) {
 
 let nextDetailsId = 0
 
-function rowDetails(row: Row, currentArtist?: string) {
+function rowDetails(row: Row) {
   const body = el('div', '', 'evidence')
   body.id = 'song-sources-' + ++nextDetailsId
   body.hidden = true
-  for (const group of rankGroups(row, currentArtist)) {
+  for (const group of rankGroups(row)) {
     const section = el('section', '', group.personal ? 'personal-ranks' : 'public-ranks')
     const heading = el('h3', group.title)
     const list = el('ul')
@@ -406,7 +406,7 @@ function rankItem(
   const title = el('h3', '', 'track')
   const feedback = el('span', '', 'sr-only')
   feedback.setAttribute('role', 'status')
-  const details = playback && row.evidence?.length ? rowDetails(row, currentArtist) : undefined
+  const details = playback && row.evidence?.length ? rowDetails(row) : undefined
   const action = playback
     ? button(row.title, () => { void playback.play(item, feedback, row, action) }, 'track-link')
     : artistLink({ id: row.id, name: row.title }, 'track-link')

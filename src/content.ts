@@ -40,7 +40,7 @@ export function contentRow(row: Row, id: string, artist?: string): ContentEntry 
     const subtitle = artistSubtitle(row)
     return { ...display, directory: 'artist:' + row.id, ...(subtitle ? { subtitle } : {}) }
   }
-  const subtitle = rankSubtitle(row, artist)
+  const subtitle = rankSubtitle(row)
   const artists = matchingCredits(row, artist)
   const credit = row.artists?.map((item) => item.name).join(' / ')
   const duration = row.durationMs ? { durationMs: row.durationMs } : {}
