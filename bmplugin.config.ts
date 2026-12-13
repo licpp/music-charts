@@ -1,3 +1,4 @@
+import { fieldIcons } from './src/sourceIcons.ts'
 import { defineBmpluginConfig } from '@bilimusic/vite-bmplugin/config'
 import { artworkPermissions } from './src/artwork.ts'
 
@@ -46,7 +47,7 @@ export default defineBmpluginConfig({
       },
     ],
     contributes: {
-      icons: [{ id: 'entry', entry: 'icons/entry.json', name: 'main' }],
+      icons: [{ id: 'entry', entry: 'icons/entry.json', name: 'main' }, ...fieldIcons],
       views: [
         {
           id: 'board',

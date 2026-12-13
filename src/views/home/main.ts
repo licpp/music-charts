@@ -1,4 +1,5 @@
 import { view } from '@bilimusic/plugin-sdk/view'
+import { sourceIcon } from '../../sourceIcons'
 import { rankGroups } from '../../rankDetails'
 import { artistSubtitle, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
 import { portraitCandidates } from '../../artwork'
@@ -289,14 +290,21 @@ function rowDetails(row: Row, currentArtist?: string) {
     const section = el('section', '', group.personal ? 'personal-ranks' : 'public-ranks')
     const heading = el('h3', group.title)
     const list = el('ul')
-    if (!group.personal) heading.append(el('span', '名次'), el('span', '榜期'))
+    const shared = group.items.every(item => item.date === group.items[0].date) && group.items[0].date
+    if (shared) heading.append(el('time', shared, 'source-issue'))
     for (const { entry, label: name, rank, date } of group.items) {
       const item = el('li')
       const label = safeSource(entry.url) ? sourceLink(name, entry.source, entry.url) : el('span', name)
       const action = label instanceof HTMLAnchorElement ? label : label.querySelector('button')
       action?.setAttribute('aria-label', '打开' + group.title + ' · ' + name)
-      item.append(label, el('span', rank, 'source-rank'))
-      if (date) item.append(el('time', date, 'source-issue'))
+      const icon = sourceIcon(name)
+      const source = el('div', '', 'source-label')
+      if (icon) source.append(icon)
+      source.append(label)
+      if (date && !shared) source.append(el('time', date, 'source-issue'))
+      const value = el('span', rank, 'source-rank')
+      if (entry.rank === 1) item.classList.add('first-place')
+      item.append(source, value)
       list.append(item)
     }
     section.append(heading, list)
@@ -305,6 +313,7 @@ function rowDetails(row: Row, currentArtist?: string) {
   const control = button('', () => toggleDetails(Boolean(body.hidden)), 'action details-toggle')
   function toggleDetails(open: boolean) {
     body.hidden = !open
+    body.closest('.song-row')?.classList.toggle('expanded', open)
     control.setAttribute('aria-expanded', String(open))
   }
   control.append(el('span', '', 'chevron'))
