@@ -179,6 +179,8 @@ export function installContent(sdk: Sdk, read: Read) {
     async ({ input }) => (await source.browse(input as BrowseRequest)) as Json,
   )
   let navigation = false
+  let openedIssue = ''
+  let lastTab = 'artists'
   // Artwork handles belong to a page instance. Never reuse them across pages.
   let page = ''
   const avatars = new Map<string, string>()
@@ -190,14 +192,22 @@ export function installContent(sdk: Sdk, read: Read) {
     }
     const data = await read.issue()
     if (!data) throw new Error('榜单暂时无法读取')
-    navigation = info.protocols['standard-navigation'] === 1
-    await sdk.views.open('board', { issue: source.remember(data), tab: 'artists', ...(navigation && { navigation }) })
+    const nextNavigation = info.protocols['standard-navigation'] === 1
+    const rev = source.remember(data)
+    if (openedIssue === rev && navigation === nextNavigation) {
+      await sdk.views.open('board')
+      return
+    }
+    navigation = nextNavigation
+    await sdk.views.open('board', { issue: rev, tab: lastTab, ...(navigation && { navigation }) })
+    openedIssue = rev
   })
   sdk.views.handle('board', {
     async select(input, window) {
       const { issue, tab, artist } = input as { issue: string; tab: string; artist?: string }
       await source.issue(issue)
       if (!charts.includes(tab)) throw new Error('未知榜单')
+      lastTab = tab
       const state = { issue, tab, ...(navigation && { navigation }) }
       if (!artist) return state
       const row = source.artists.get(issue + ':' + artist)

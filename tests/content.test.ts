@@ -86,6 +86,35 @@ describe('standard and webview chart content', () => {
     }
     expect(await select({ issue, tab: 'artists' }, 'page1')).toEqual(board)
   })
+  it('resumes the previous browsing position on reopen and preserves the selected tab across issue updates', async () => {
+    let data = structuredClone(seed) as PagedIndex
+    const open = vi.fn()
+    const handle = vi.fn()
+    const sdk = {
+      host: { getInfo: async () => ({ protocols: { 'standard-ui': 1, 'player.queue-entries': 1, 'standard-navigation': 1 } }) },
+      extensions: { provide: vi.fn() },
+      views: { open, handle, referenceArtwork: vi.fn() },
+    } as unknown as Sdk
+    const source = installContent(sdk, {
+      issue: async () => data,
+      page: async () => [],
+      top: async () => undefined,
+    })
+    await openCharts(sdk)
+    const firstIssue = source.remember(data)
+    expect(open).toHaveBeenLastCalledWith('board', { issue: firstIssue, tab: 'artists', navigation: true })
+
+    // User switches to Mandarin chart, leaves, and reopens Music Charts -> omit initial so host restores state & scroll.
+    const { select } = handle.mock.calls[0][1]
+    await select({ issue: firstIssue, tab: 'mandarin' }, 'page1')
+    await openCharts(sdk)
+    expect(open).toHaveBeenLastCalledWith('board')
+
+    // When a newer weekly issue arrives, reopen refreshes the issue while keeping the last selected tab.
+    data = { ...structuredClone(seed) as PagedIndex, week: '2026-12-21' }
+    await openCharts(sdk)
+    expect(open).toHaveBeenLastCalledWith('board', { issue: source.remember(data), tab: 'mandarin', navigation: true })
+  })
   it('shows the number of ranked recordings and the leading song, including older issues', () => {
     const row = { id: artist, rank: 2, title: '歌手甲', count: 8 }
     const directory = contentRow({ ...row, leadTitle: '歌名' }, artist, 'directory')
