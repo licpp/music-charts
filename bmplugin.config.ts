@@ -41,8 +41,6 @@ export default defineBmpluginConfig({
         scope: {
           allow: [
             { origin: 'https://licpp.github.io', pathPrefix: '/music-charts/data/', methods: ['GET'] },
-            { origin: 'https://music.163.com', pathPrefix: '/api/artist/head/info/get', methods: ['GET'] },
-            { origin: 'https://u.y.qq.com', pathPrefix: '/cgi-bin/musicu.fcg', methods: ['GET'] },
             ...artworkPermissions,
           ],
         },
@@ -58,7 +56,7 @@ export default defineBmpluginConfig({
           renderer: 'standard',
           registration: 'board',
           uiEntry: 'code/board.js',
-          components: ['Stack', 'Tabs', 'Text', 'Button', 'Artwork', 'TrackList', 'Input', 'Status'],
+          components: ['Stack', 'Tabs', 'Text', 'Button', 'Artwork', 'TrackList'],
           skeleton: 'list',
           fallback: 'home',
           icon: { kind: 'plugin', id: 'entry' },

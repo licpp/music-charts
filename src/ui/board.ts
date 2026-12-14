@@ -13,14 +13,9 @@ const more = [
   ['billboard-hot-100', 'Billboard'],
 ]
 const items = (values: string[][]) => values.map(([id, label]) => ({ id, label }))
-type SearchScope = 'artists' | 'songs'
 type State = {
   issue: string
   tab: string
-  query?: string
-  searchTab?: SearchScope
-  artistCount?: number
-  songCount?: number
   navigation?: boolean
   artist?: string
   title?: string
@@ -30,69 +25,25 @@ type State = {
 
 export default defineView<State>((root, initial) => {
   const update = (state: State) => {
-    const { issue, tab, query, searchTab, artistCount, songCount, artist, title, avatar, bio, navigation } = state
+    const { issue, tab, artist, title, avatar, bio, navigation } = state
     const other = more.some(([id]) => tab === id)
-    const trimmed = (query ?? '').trim()
-    const activeSearchTab: SearchScope = searchTab === 'songs' ? 'songs' : 'artists'
     const select = (id: string) => ({ action: 'select', payload: { issue, tab: id === 'more' ? 'acg' : id } })
-    const search = (nextQuery: string, nextScope?: SearchScope, explicitScope = false) => ({
-      action: 'search',
-      payload: {
-        issue,
-        tab,
-        query: nextQuery,
-        ...(nextScope ? { searchTab: nextScope } : {}),
-        ...(explicitScope ? { explicitScope: true } : {}),
-      },
-    })
-    if (artist) {
-      const header = [
-        element(
-          'Stack',
-          { direction: 'row', gap: 'medium', padding: 'small' },
-          ...(!navigation
-            ? [element('Button', { label: '‹ 返回', tone: 'secondary', onPress: () => select(tab) })]
-            : []),
-          ...(avatar ? [element('Artwork', { artwork: avatar, shape: 'avatar', label: title ?? '歌手头像' })] : []),
+    const header = artist
+      ? [
           element(
             'Stack',
-            { direction: 'column', gap: 'small' },
-            element('Text', { value: title ?? '', lines: 1, tone: 'primary' }),
-            ...(bio ? [element('Text', { value: bio, tone: 'secondary', lines: 3 })] : []),
+            { direction: 'row', gap: 'medium', padding: 'small' },
+            ...(!navigation
+              ? [element('Button', { label: '‹ 歌手榜', tone: 'secondary', onPress: () => select('artists') })]
+              : []),
+            ...(avatar ? [element('Artwork', { artwork: avatar, shape: 'avatar', label: title ?? '歌手头像' })] : []),
+            element(
+              'Stack',
+              { direction: 'column', gap: 'small' },
+              element('Text', { value: title ?? '', lines: 1, tone: 'primary' }),
+              ...(bio ? [element('Text', { value: bio, tone: 'secondary', lines: 2 })] : []),
+            ),
           ),
-        ),
-      ]
-      const list = element('TrackList', {
-        snapshot: issue + ':artist:' + artist,
-        ranked: true,
-      })
-      root.replaceChildren(...header, list)
-      return
-    }
-    const searchBar = element(
-      'Stack',
-      { direction: 'row', gap: 'small' },
-      element('Input', {
-        label: '搜索歌手或上榜歌曲',
-        placeholder: '搜索歌手或上榜歌曲',
-        value: query ?? '',
-        onInput: (value: string) => search(value, searchTab),
-        onSubmit: (value: string) => search(value, searchTab),
-      }),
-      ...(trimmed
-        ? [element('Button', { label: '清空', tone: 'secondary', onPress: () => search('') })]
-        : []),
-    )
-    const tabs = trimmed
-      ? [
-          element('Tabs', {
-            items: [
-              { id: 'artists', label: artistCount !== undefined ? `歌手 (${artistCount})` : '歌手' },
-              { id: 'songs', label: songCount !== undefined ? `歌曲 (${songCount})` : '歌曲' },
-            ],
-            selected: activeSearchTab,
-            onChange: (id: string) => search(query ?? trimmed, id === 'songs' ? 'songs' : 'artists', true),
-          }),
         ]
       : [
           element('Tabs', {
@@ -102,35 +53,21 @@ export default defineView<State>((root, initial) => {
           }),
           ...(other ? [element('Tabs', { items: items(more), selected: tab, onChange: select })] : []),
         ]
-    const emptySearch =
-      trimmed &&
-      ((activeSearchTab === 'artists' && artistCount === 0) || (activeSearchTab === 'songs' && songCount === 0))
-    const body = emptySearch
-      ? element('Status', {
-          state: 'empty',
-          message: activeSearchTab === 'artists' ? '未找到匹配歌手' : '未找到匹配上榜歌曲',
-        })
-      : element('TrackList', {
-          snapshot: trimmed
-            ? `${issue}:search:${activeSearchTab}:${encodeURIComponent(trimmed)}`
-            : `${issue}:chart:${tab}`,
-          ranked: true,
-          ...((!trimmed && tab === 'artists') || (trimmed && activeSearchTab === 'artists')
-            ? {
-                onPress: (id: string) => ({
-                  action: 'select',
-                  payload: {
-                    issue,
-                    tab,
-                    artist: id,
-                    ...(trimmed ? { query: trimmed, searchTab: activeSearchTab } : {}),
-                  },
-                  ...(navigation && { navigation: 'push' }),
-                }),
-              }
-            : {}),
-        })
-    root.replaceChildren(searchBar, ...tabs, body)
+    const snapshot = issue + ':' + (artist ? 'artist:' + artist : 'chart:' + tab)
+    const list = element('TrackList', {
+      snapshot,
+      ranked: true,
+      ...(tab === 'artists' && !artist
+        ? {
+            onPress: (id: string) => ({
+              action: 'select',
+              payload: { issue, tab, artist: id },
+              ...(navigation && { navigation: 'push' }),
+            }),
+          }
+        : {}),
+    })
+    root.replaceChildren(...header, list)
   }
   update(initial)
   return { update }

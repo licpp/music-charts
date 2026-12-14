@@ -1,13 +1,12 @@
 import type { ArtworkRef, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { registerCommands } from 'virtual:bmplugin/commands'
-import { createArtistBioReader } from './artistProfiles'
 import { artworkCandidates } from './artwork'
 import { payloadObject, songActions } from './song-actions'
-import { installContent, matchSearchArtists, matchSearchSongs } from './content'
+import { installContent } from './content'
 import { listPlayback } from './list-playback'
 import { decodeCache, encodeCache } from './cache'
 import { downloadLatest } from './feed'
-import { pagedFeed, validPagedIndex, type PagedIndex, type SearchCatalog } from './paged-feed'
+import { pagedFeed, validPagedIndex, type PagedIndex } from './paged-feed'
 import packagedIndex from './generated/artist-index.json'
 import { compareIssues, koreanChartKey, legacyCantoneseKey, retiredChartKey, rowBatch, validKoreanIssue, type ArtistTop, type Row, type Snapshot } from './snapshot'
 
@@ -110,22 +109,7 @@ export function activate(sdk: Sdk): void {
     if (typeof artist === 'string' && /^artist-[a-f0-9]{24}$/.test(artist)) return 'artist:' + artist
   }
 
-  const readArtistBio = createArtistBioReader(sdk)
-
-  async function searchCatalog(data: Issue): Promise<SearchCatalog> {
-    if (!('version' in data)) {
-      return { artists: data.charts.artists?.rows ?? [], songs: [] }
-    }
-    return feed.searchCatalog(data)
-  }
-
-  const content = installContent(sdk, {
-    issue: getIssue,
-    page: feed.chartPage,
-    top: artistTop,
-    search: searchCatalog,
-    bio: readArtistBio,
-  })
+  const content=installContent(sdk,{issue:getIssue,page:feed.chartPage,top:artistTop})
 
   const hasView = (window: string) => views.has(window)
   const playback = listPlayback(sdk, (window, target) => {
@@ -226,24 +210,6 @@ export function activate(sdk: Sdk): void {
         return reference
       }))
       return references.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-    },
-    async artistBio(payload, window) {
-      const session = views.get(window)
-      const { artist } = payloadObject(payload)
-      if (!session || typeof artist !== 'string' || !/^artist-[a-f0-9]{24}$/.test(artist)) return null
-      const top = session.tops.get(artist) ?? (await artistTop(session.data, artist).catch(() => undefined))
-      if (top) session.tops.set(artist, top)
-      return (await readArtistBio(artist, top?.sources)) ?? null
-    },
-    async searchCharts(payload, window) {
-      const session = views.get(window)
-      const { query } = payloadObject(payload)
-      if (!session || typeof query !== 'string' || !query.trim()) return { artists: [], songs: [] }
-      const catalog = await content.catalog(content.remember(session.data), session.data)
-      return {
-        artists: matchSearchArtists(catalog.artists, query).slice(0, 40),
-        songs: matchSearchSongs(catalog.songs, query).slice(0, 60),
-      } as Json
     },
     async search(payload) {
       const { query } = payloadObject(payload)

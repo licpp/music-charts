@@ -13,22 +13,14 @@
           <h1>音乐榜</h1>
           <p id="week"></p>
         </div>
-        <div class="sticky-bar">
-          <div class="search-bar">
-            <input id="chart-search" type="search" placeholder="搜索歌手或上榜歌曲" aria-label="搜索歌手或上榜歌曲" />
-            <button id="chart-search-clear" type="button" class="action" hidden>清空</button>
-          </div>
-          <nav id="categories" aria-label="榜单分类">
-            <div class="category-list"></div>
-          </nav>
-        </div>
+        <nav id="categories" aria-label="榜单分类">
+          <div class="category-list"></div>
+        </nav>
       </header>
       <div id="notice" class="notice"></div>
-      <section id="search-results" aria-label="搜索结果" hidden></section>
       <section id="chart" aria-labelledby="chart-title"></section>
       <div id="artist" hidden></div>
     </main>
-    <button id="back-to-top" type="button" class="back-to-top" aria-label="回到顶部" title="回到顶部" hidden>↑</button>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

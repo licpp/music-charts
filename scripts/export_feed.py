@@ -107,65 +107,6 @@ def artist_paths(target, week, artist_top, featured_ids, version, weekly=None):
     return {'featured': featured, 'groups': directory}
 
 
-def compact_artist_row(row):
-    item = {'id': row['id'], 'title': row['title'], 'rank': row['rank']}
-    for key in ('tiedRank', 'count', 'leadTitle', 'artworkUrl', 'artworkFallbacks'):
-        if row.get(key) is not None:
-            item[key] = row[key]
-    return item
-
-
-def compact_song_row(row, chart_titles):
-    item = {
-        'id': row['id'],
-        'title': row['title'],
-        'rank': row['rank'],
-        'chartLabel': ' · '.join(chart_titles),
-    }
-    for key in ('artists', 'durationMs', 'artworkUrl', 'artworkFallbacks'):
-        if row.get(key) is not None:
-            item[key] = row[key]
-    return item
-
-
-def search_parts(target, week, charts):
-    artists = [compact_artist_row(row) for row in charts['artists']['rows']]
-    songs_by_id = {}
-    song_charts = defaultdict(list)
-    for key, chart in charts.items():
-        if key == 'artists':
-            continue
-        title = chart['title']
-        for row in chart['rows']:
-            song_id = row['id']
-            label = f"{title} #{row.get('tiedRank', row['rank'])}"
-            if label not in song_charts[song_id]:
-                song_charts[song_id].append(label)
-            existing = songs_by_id.get(song_id)
-            if existing is None or row['rank'] < existing['rank']:
-                songs_by_id[song_id] = row
-    songs = [
-        compact_song_row(row, song_charts[song_id])
-        for song_id, row in sorted(songs_by_id.items(), key=lambda pair: (pair[1]['rank'], pair[1]['title']))
-    ]
-    files = []
-    search_limit = 260 * 1024
-    part = {'week': week, 'kind': 'search', 'artists': [], 'songs': []}
-    size = len(encoded(part)) + 32
-    for field, items in (('artists', artists), ('songs', songs)):
-        for item in items:
-            item_size = len(encoded(item)) + 2
-            if size + item_size >= search_limit and (part['artists'] or part['songs']):
-                files.append(write_part(target, 'pages', part))
-                part = {'week': week, 'kind': 'search', 'artists': [], 'songs': []}
-                size = len(encoded(part)) + 32
-            part[field].append(item)
-            size += item_size
-    if part['artists'] or part['songs']:
-        files.append(write_part(target, 'pages', part))
-    return files
-
-
 def export_paged(snapshot, target, artist_top=None):
     week = snapshot['week']
     charts = {}
@@ -180,8 +121,6 @@ def export_paged(snapshot, target, artist_top=None):
         charts[key] = {**chart, 'rows': rows[:embedded],
                        'count': len(rows), 'pages': pages}
     featured_ids = {row['id'] for row in charts['artists']['rows']}
-    v3_source_charts = {key: chart for key, chart in snapshot['charts'].items() if key != 'cantonese'}
-    v3_search = search_parts(target, week, v3_source_charts)
     indices = {}
     for version in (2, 3):
         excluded = KOREAN if version == 2 else 'cantonese'
@@ -191,8 +130,6 @@ def export_paged(snapshot, target, artist_top=None):
                  'sourceIssues': {key: issue for key, issue in snapshot['sourceIssues'].items()
                                   if key != KOREAN or version == 3},
                  'artworkRevision': snapshot.get('artworkRevision', 0)}
-        if version == 3 and v3_search:
-            index['search'] = v3_search
         if len(encoded(index)) + 1 >= PART_BYTES:
             raise ValueError('paged feed index exceeds preset host response limit')
         indices[version] = index
