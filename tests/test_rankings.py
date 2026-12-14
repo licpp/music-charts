@@ -225,6 +225,26 @@ class ChartTests(unittest.TestCase):
         records, _ = group_recordings({'first': first, 'second': second}, {})
         self.assertEqual(len(records), 2)
 
+    def test_artist_top_merges_cross_provider_songs_with_mastering_duration_drift(self):
+        qq = source('qq-hot',
+                    track(1, 'qq1', '我知道', artist='BY2', duration=250.0),
+                    track(2, 'qq2', '爱丫爱丫', artist='BY2', duration=231.0),
+                    track(3, 'qq3', '长版本', artist='BY2', duration=240.0))
+        netease = source('netease-hot',
+                         track(1, 'ne1', '我知道', artist='By2', duration=245.952),
+                         track(2, 'ne2', '爱丫爱丫', artist='By2', duration=234.024),
+                         track(3, 'ne3', '长版本', artist='By2', duration=255.0))
+        qq.update(listId='qq-artist-by2', listLabel='QQ')
+        netease.update(listId='netease-artist-by2', listLabel='网易云')
+        artist = digest('artist', 'by2')
+        index = ArtistIndex({}, {})
+        fused = fuse_artist(artist, [qq, netease], {}, index)
+        titles = [row['title'] for row in fused['rows']]
+        self.assertEqual(titles.count('我知道'), 1)
+        self.assertEqual(titles.count('爱丫爱丫'), 1)
+        # 15s drift must still stay separate as distinct editions.
+        self.assertEqual(titles.count('长版本'), 2)
+
     def test_artist_top_fuses_direct_lists_and_attaches_weekly_as_evidence(self):
         qq = source('qq-hot', track(1, 'a', '測試歌曲', duration=210),
                     track(2, 'cover', '別首', artist='歌手乙', duration=235))

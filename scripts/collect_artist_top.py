@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from chart_data.identity import (ARTIST_VERSION, ArtistIndex, artist_variants, has_resolved_credits,
+from chart_data.identity import (ARTIST_VERSION, ArtistIndex, artist_variants,
+                                 cross_provider_duration_tolerance, has_resolved_credits,
                                  matching_provider_credits, normalized, recording_isrc, recording_key)
 from chart_data.rankings import evidence, group_recordings, order, recording_artwork, score_sights
 from chart_data.sources import (SOURCES, artwork_url, get_json, person, qq_artwork,
@@ -147,14 +148,16 @@ class HotSongIdentity:
         return artist_title(frame, row), credits
 
     @staticmethod
-    def compatible_metadata(left, right):
+    def compatible_metadata(left, right, *, same_provider=False):
         a, b = recording_isrc(left), recording_isrc(right)
         one, two = left.get('duration'), right.get('duration')
+        max_delta = 3.0 if same_provider else (cross_provider_duration_tolerance(one, two) if one and two else 3.0)
         return ((not a or not b or a == b) and artist_variants(left) == artist_variants(right)
-                and (not one or not two or abs(one - two) <= 3))
+                and (not one or not two or abs(one - two) <= max_delta))
 
     def anchor_compatible(self, left, right):
-        return all(self.compatible_metadata(a, b) for _, a in left[1] for _, b in right[1])
+        same_provider = left[0].split(':', 1)[0] == right[0].split(':', 1)[0]
+        return all(self.compatible_metadata(a, b, same_provider=same_provider) for _, a in left[1] for _, b in right[1])
 
     def precise_witness(self, key, family, row):
         duration = row['duration']
@@ -170,11 +173,11 @@ class HotSongIdentity:
         for frame, row in left[1]:
             for other_frame, other in right[1]:
                 key = self.key(frame, row)
-                if key != self.key(other_frame, other) or not self.compatible_metadata(row, other):
+                same_provider = left[0].split(':', 1)[0] == right[0].split(':', 1)[0]
+                if key != self.key(other_frame, other) or not self.compatible_metadata(row, other, same_provider=same_provider):
                     return 0
                 one, two = row.get('duration'), other.get('duration')
                 family = SOURCES[frame['source']].family
-                same_provider = left[0].split(':', 1)[0] == right[0].split(':', 1)[0]
                 media, other_media = row.get('mediaSignature'), other.get('mediaSignature')
                 same_media = same_provider and media and media == other_media
                 same_release = row.get('release') == other.get('release') and re.fullmatch(

@@ -222,6 +222,10 @@ def matching_provider_credits(left, right, reviews):
     return bool(pairs) and all(one == two for one, two in pairs)
 
 
+def cross_provider_duration_tolerance(one, two):
+    return min(8.0, max(6.0, min(one, two) * 0.03))
+
+
 def compatibility(left, right, artists):
     left_key, left_sights = left
     right_key, right_sights = right
@@ -237,7 +241,8 @@ def compatibility(left, right, artists):
                 return 0
             duration, other_duration = row.get('duration'), other.get('duration')
             measured = duration and other_duration
-            if measured and abs(duration - other_duration) > 3:
+            max_delta = 3.0 if same_provider else (cross_provider_duration_tolerance(duration, other_duration) if measured else 3.0)
+            if measured and abs(duration - other_duration) > max_delta:
                 return 0
             same_release = (row.get('release') == other.get('release') and
                             re.fullmatch(r'(?!0000)\d{4}-\d{2}-\d{2}', row.get('release') or ''))
