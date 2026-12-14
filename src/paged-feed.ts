@@ -11,11 +11,15 @@ const indexKeys = ['standard-paged-index-v3', 'standard-paged-index'] as const
 const partBudget = 420 * 1024
 const diskDirectory = 'paged-part-directory'
 
+export type SearchSongRow = Row & { chartLabel?: string }
+export type SearchCatalog = { artists: Row[], songs: SearchSongRow[] }
+
 type IndexedChart = Chart & { count: number, pages: string[] }
 export type PagedIndex = Pick<Snapshot, 'week' | 'preview' | 'sourceIssues' | 'artworkRevision'> & {
   version: 2 | 3
   charts: Record<string, IndexedChart>
   artistTop: { featured: Record<string, string>, groups: Record<string, string> }
+  search?: string[]
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -57,7 +61,8 @@ export function validPagedIndex(value: unknown): value is PagedIndex {
       !record(value.sourceIssues) || !record(value.artistTop) ||
       !artistPaths(value.artistTop.featured) || Object.keys(value.artistTop.featured).length > rowBatch ||
       !record(value.artistTop.groups) ||
-      !Object.entries(value.artistTop.groups).every(([prefix, file]) => /^[a-f0-9]$/.test(prefix) && path(file))) return false
+      !Object.entries(value.artistTop.groups).every(([prefix, file]) => /^[a-f0-9]$/.test(prefix) && path(file)) ||
+      (value.search !== undefined && (!Array.isArray(value.search) || value.search.length > 16 || !value.search.every(path)))) return false
   const { charts, sourceIssues } = value
   if (!Object.values(sourceIssues).every(issue =>
     record(issue) && isDate(issue.issue) && https(issue.url))) return false
@@ -308,5 +313,30 @@ export function pagedFeed(sdk: Sdk) {
     }, `artist-v${issue.version}/${file}`)
   }
 
-  return { current, stored, legacy, chartPage, artistPage }
+  function validSearchRow(value: unknown): value is SearchSongRow {
+    return record(value) && typeof value.id === 'string' && typeof value.title === 'string' &&
+      typeof value.rank === 'number' && Number.isSafeInteger(value.rank) && value.rank > 0 &&
+      (value.chartLabel === undefined || typeof value.chartLabel === 'string') &&
+      (value.durationMs === undefined || (typeof value.durationMs === 'number' && value.durationMs > 0)) &&
+      (value.artists === undefined || (Array.isArray(value.artists) && value.artists.every(item =>
+        record(item) && typeof item.id === 'string' && typeof item.name === 'string')))
+  }
+
+  async function searchCatalog(issue: PagedIndex): Promise<SearchCatalog> {
+    if (!issue.search?.length) {
+      return { artists: issue.charts.artists?.rows ?? [], songs: [] }
+    }
+    const loaded = await Promise.all(issue.search.map(file => part(file, value => {
+      if (!record(value) || value.week !== issue.week || value.kind !== 'search' ||
+          !Array.isArray(value.artists) || !value.artists.every(validSearchRow) ||
+          !Array.isArray(value.songs) || !value.songs.every(validSearchRow)) return
+      return { artists: value.artists as Row[], songs: value.songs as SearchSongRow[] }
+    }, `search/${issue.week}/${file}`)))
+    return {
+      artists: loaded.flatMap(entry => entry.artists),
+      songs: loaded.flatMap(entry => entry.songs),
+    }
+  }
+
+  return { current, stored, legacy, chartPage, artistPage, searchCatalog }
 }

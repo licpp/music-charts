@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { validateProtocolPayload } from '@bilimusic/plugin-sdk/contract'
 import type { Sdk } from '@bilimusic/plugin-sdk'
 import { chartSource, contentRow, installContent } from '../src/content'
-import { artistProfile } from '../src/artistProfiles'
+import { createArtistBioReader, extractArtistApiIds } from '../src/artistProfiles'
 import { openCharts } from '../src/open'
 import { listPlayback } from '../src/list-playback'
 import seed from '../src/generated/artist-index.json'
@@ -51,10 +51,15 @@ describe('standard and webview chart content', () => {
       extensions: { provide: vi.fn() },
       views: { open, handle, referenceArtwork },
     } as unknown as Sdk
+    const bio = vi.fn().mockResolvedValue('新加坡流行歌手。')
     const source = installContent(sdk, {
       issue: async () => data,
       page: async () => [artist],
-      top: async () => undefined,
+      top: async () => ({
+        rows: [makeRow(0)],
+        sources: [{ source: 'netease-artist-9272', label: '网易云音乐热门歌曲', family: 'netease', url: 'https://music.163.com/artist?id=9272', issue: '2026-12-12' }],
+      }),
+      bio,
     })
     await openCharts(sdk)
     const issue = source.remember(data)
@@ -69,9 +74,8 @@ describe('standard and webview chart content', () => {
     const detail = { ...board, title: artist.title, artist: artist.id }
     if (navigation) {
       const state = await select(input, 'page1')
-      expect(state).toEqual({ ...detail, avatar: 'portrait', bio: expect.stringContaining('新加坡') })
-      expect(artistProfile(artist.id, '另一个名字')).toBeUndefined()
-      expect(artistProfile('other', artist.title)).toBeUndefined()
+      expect(state).toEqual({ ...detail, avatar: 'portrait', bio: '新加坡流行歌手。' })
+      expect(bio).toHaveBeenCalledWith(artist.id, expect.arrayContaining([expect.objectContaining({ source: 'netease-artist-9272' })]))
       expect(await select(input, 'page1')).toEqual(state)
       expect(referenceArtwork).toHaveBeenCalledTimes(1)
       expect(referenceArtwork).toHaveBeenCalledWith({ url: artist.artworkUrl })
@@ -85,6 +89,51 @@ describe('standard and webview chart content', () => {
       expect(referenceArtwork).not.toHaveBeenCalled()
     }
     expect(await select({ issue, tab: 'artists' }, 'page1')).toEqual(board)
+  })
+  it('fetches live artist bios from NetEase with QQ Music fallback and searches artists and songs', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce({ status: 200, data: { code: 200, data: { artist: { briefDesc: '中国著名女歌手。\r\n\r\n\r\n代表作《红豆》。' } } } })
+      .mockResolvedValueOnce({ status: 200, data: { code: 200, data: { artist: { briefDesc: '' } } } })
+      .mockResolvedValueOnce({ status: 200, data: { req: { data: { singer_list: [{ ex_info: { desc: '周杰伦，华语流行男歌手。' } }] } } } })
+    const bioReader = createArtistBioReader({ http: { request } } as unknown as Sdk)
+    const wfSources = [{ source: 'netease-artist-9621', label: '网易云', family: 'netease', url: 'https://music.163.com/artist?id=9621', issue: '2026-12-12' }]
+    expect(extractArtistApiIds(wfSources)).toEqual({ neteaseId: '9621' })
+    expect(await bioReader('artist-' + '1'.repeat(24), wfSources)).toBe('中国著名女歌手。\n\n代表作《红豆》。')
+    const jaySources = [
+      { source: 'netease-artist-6452', label: '网易云', family: 'netease', url: 'https://music.163.com/artist?id=6452', issue: '2026-12-12' },
+      { source: 'qq-artist-0025NhlN2yWrP4', label: 'QQ', family: 'tme', url: 'https://y.qq.com/n/ryqq/singer/0025NhlN2yWrP4', issue: '2026-12-12' },
+    ]
+    expect(await bioReader('artist-' + '2'.repeat(24), jaySources)).toBe('周杰伦，华语流行男歌手。')
+
+    const data = structuredClone(seed) as PagedIndex
+    const handle = vi.fn()
+    const sdk = {
+      host: { getInfo: async () => ({ protocols: { 'standard-ui': 1, 'player.queue-entries': 1, 'standard-navigation': 1 } }) },
+      extensions: { provide: vi.fn() },
+      views: { open: vi.fn(), handle, referenceArtwork: vi.fn().mockResolvedValue('wf-avatar') },
+    } as unknown as Sdk
+    const wfId = 'artist-' + 'f'.repeat(24)
+    const source = installContent(sdk, {
+      issue: async () => data,
+      page: async () => [],
+      top: async () => ({ rows: [makeRow(0)], sources: wfSources }),
+      search: async () => ({
+        artists: [{ id: wfId, title: '王菲', rank: 42, count: 5, leadTitle: '红豆', artworkUrl: 'https://p2.music.126.net/test/1.jpg?param=300y300' }],
+        songs: [{ id: 'song-hongdou', title: '红豆', rank: 18, artists: [{ id: wfId, name: '王菲' }], chartLabel: '华语榜 #18' }],
+      }),
+      bio: async () => '中国著名女歌手，代表作《红豆》。',
+    })
+    await openCharts(sdk)
+    const rev = source.remember(data)
+    const { search, select } = handle.mock.calls[0][1]
+    const searchState = await search({ issue: rev, tab: 'mandarin', query: '王菲' })
+    expect(searchState).toMatchObject({ query: '王菲', searchTab: 'songs', artistCount: 1, songCount: 1 })
+    const artistResults = await source.browse({ directory: `${rev}:search:artists:${encodeURIComponent('王菲')}` })
+    expect(artistResults.items[0]).toMatchObject({ title: '王菲', directory: 'artist:' + wfId, rank: 42 })
+    const songResults = await source.browse({ directory: `${rev}:search:songs:${encodeURIComponent('王菲')}` })
+    expect(songResults.items[0]).toMatchObject({ title: '红豆', subtitle: '华语榜 #18' })
+    const artistDetail = await select({ issue: rev, tab: 'mandarin', artist: wfId, query: '王菲', searchTab: 'artists' }, 'page1')
+    expect(artistDetail).toMatchObject({ artist: wfId, title: '王菲', avatar: 'wf-avatar', bio: '中国著名女歌手，代表作《红豆》。' })
   })
   it('resumes the previous browsing position on reopen and preserves the selected tab across issue updates', async () => {
     let data = structuredClone(seed) as PagedIndex

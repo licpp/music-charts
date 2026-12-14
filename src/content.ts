@@ -1,18 +1,28 @@
 import type { BrowseRequest, BrowseResult, ContentEntry, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { start } from './open.ts'
 import { hash } from '@stablelib/sha256'
-import { artistProfile } from './artistProfiles'
 import { artworkCandidates, portraitCandidates } from './artwork'
 import { matchingCredits } from './list-playback'
-import type { PagedIndex } from './paged-feed'
+import type { PagedIndex, SearchCatalog, SearchSongRow } from './paged-feed'
 import { rankSubtitle } from './rankDetails'
-import { artistSubtitle, rowBatch, koreanChartKey, type Row, type Snapshot, type ArtistTop } from './snapshot'
+import {
+  artistSubtitle,
+  rowBatch,
+  koreanChartKey,
+  type ArtistSource,
+  type Row,
+  type Snapshot,
+  type ArtistTop,
+} from './snapshot'
 
 type Issue = Snapshot | PagedIndex
+export type SearchScope = 'artists' | 'songs'
 type Read = {
   issue(): Promise<Issue | null>
   page(index: PagedIndex, chart: string, offset: number, previous: Row[]): Promise<Row[]>
   top(data: Issue, artist: string): Promise<ArtistTop | undefined>
+  search?(data: Issue): Promise<SearchCatalog>
+  bio?(artist: string, sources?: readonly ArtistSource[]): Promise<string | undefined>
 }
 const charts = ['artists', 'mandarin', 'english', 'japanese', 'korean', 'acg', 'original', 'billboard-hot-100']
 
@@ -28,7 +38,72 @@ export function revision(data: Issue) {
   return data.week + '-' + ('version' in data ? data.version : 1) + '-' + (data.artworkRevision ?? 0)
 }
 
-export function contentRow(row: Row, id: string, artist?: string): ContentEntry {
+function normalizeQuery(query: string) {
+  return query.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function fallbackSearchCatalog(data: Issue): SearchCatalog {
+  const artists = data.charts.artists?.rows ?? []
+  const byId = new Map<string, { row: Row; labels: string[] }>()
+  for (const key of charts) {
+    if (key === 'artists') continue
+    const chart = data.charts[key]
+    if (!chart) continue
+    for (const row of chart.rows) {
+      const label = `${chart.title} #${row.tiedRank ?? row.rank}`
+      const existing = byId.get(row.id)
+      if (!existing) {
+        byId.set(row.id, { row, labels: [label] })
+      } else {
+        if (!existing.labels.includes(label)) existing.labels.push(label)
+        if (row.rank < existing.row.rank) existing.row = row
+      }
+    }
+  }
+  const songs: SearchSongRow[] = [...byId.values()]
+    .sort((a, b) => a.row.rank - b.row.rank || a.row.title.localeCompare(b.row.title))
+    .map(({ row, labels }) => ({ ...row, chartLabel: labels.join(' · ') }))
+  return { artists, songs }
+}
+
+export function matchSearchArtists(artists: readonly Row[], rawQuery: string): Row[] {
+  const query = normalizeQuery(rawQuery)
+  if (!query) return []
+  const hits: { row: Row; score: number }[] = []
+  for (const row of artists) {
+    const title = normalizeQuery(row.title)
+    const lead = row.leadTitle ? normalizeQuery(row.leadTitle) : ''
+    let score = -1
+    if (title === query) score = 0
+    else if (title.startsWith(query)) score = 1
+    else if (title.includes(query)) score = 2
+    else if (lead && lead.includes(query)) score = 3
+    if (score >= 0) hits.push({ row, score })
+  }
+  hits.sort((a, b) => a.score - b.score || a.row.rank - b.row.rank)
+  return hits.map((hit) => hit.row)
+}
+
+export function matchSearchSongs(songs: readonly SearchSongRow[], rawQuery: string): SearchSongRow[] {
+  const query = normalizeQuery(rawQuery)
+  if (!query) return []
+  const hits: { row: SearchSongRow; score: number }[] = []
+  for (const row of songs) {
+    const title = normalizeQuery(row.title)
+    const credits = (row.artists ?? []).map((item) => normalizeQuery(item.name))
+    let score = -1
+    if (title === query) score = 0
+    else if (title.startsWith(query)) score = 1
+    else if (credits.some((name) => name === query)) score = 2
+    else if (title.includes(query)) score = 3
+    else if (credits.some((name) => name.includes(query))) score = 4
+    if (score >= 0) hits.push({ row, score })
+  }
+  hits.sort((a, b) => a.score - b.score || a.row.rank - b.row.rank)
+  return hits.map((hit) => hit.row)
+}
+
+export function contentRow(row: SearchSongRow, id: string, artist?: string): ContentEntry {
   const urls = artworkCandidates([row.artworkUrl, ...(row.artworkFallbacks ?? [])], 'thumbnail')
   const display = {
     title: row.title,
@@ -40,7 +115,7 @@ export function contentRow(row: Row, id: string, artist?: string): ContentEntry 
     const subtitle = artistSubtitle(row)
     return { ...display, directory: 'artist:' + row.id, ...(subtitle ? { subtitle } : {}) }
   }
-  const subtitle = rankSubtitle(row)
+  const subtitle = rankSubtitle(row) || row.chartLabel
   const artists = matchingCredits(row, artist)
   const credit = row.artists?.map((item) => item.name).join(' / ')
   const duration = row.durationMs ? { durationMs: row.durationMs } : {}
@@ -60,13 +135,15 @@ export function chartSource(read: Read) {
   const issues = new Map<string, Issue>()
   const artists = new Map<string, { title: string; portraits: string[] }>()
   const orders = new Map<string, { ids: string[]; digest: string }>()
-  const tops = new Map<string, Row[]>()
+  const tops = new Map<string, ArtistTop>()
+  const catalogs = new Map<string, Promise<SearchCatalog>>()
   function remember(data: Issue) {
     const key = revision(data)
     issues.set(key, data)
     if (issues.size > 3) {
       const stale = issues.keys().next().value!
       issues.delete(stale)
+      catalogs.delete(stale)
       for (const id of artists.keys()) if (id.startsWith(stale + ':')) artists.delete(id)
     }
     return key
@@ -77,18 +154,50 @@ export function chartSource(read: Read) {
     remember(data)
     return data
   }
+  function catalog(key: string, data: Issue): Promise<SearchCatalog> {
+    let pending = catalogs.get(key)
+    if (!pending) {
+      pending = (read.search ? read.search(data) : Promise.resolve(fallbackSearchCatalog(data))).catch(() =>
+        fallbackSearchCatalog(data),
+      )
+      catalogs.set(key, pending)
+    }
+    return pending
+  }
+  async function artistTop(name: string, data: Issue, id: string): Promise<ArtistTop | undefined> {
+    const cached = tops.get(name)
+    if (cached) return cached
+    const top = await read.top(data, id)
+    if (top) {
+      tops.set(name, top)
+      if (tops.size > 24) tops.delete(tops.keys().next().value!)
+    }
+    return top
+  }
   async function directory(name: string) {
-    const [key, kind, id, ...extra] = name.split(':')
+    const [key, kind, id, fourth, ...extra] = name.split(':')
     if (extra.length) throw new Error('榜单不存在')
     const data = await issue(key)
-    if (kind === 'artist' && /^artist-[a-f0-9]{24}$/.test(id)) {
-      let rows = tops.get(name)
-      if (!rows) {
-        const top = await read.top(data, id)
-        rows = top?.rows ?? ('version' in data ? [] : (data.artistSongs[id] ?? []))
-        tops.set(name, rows)
-        if (tops.size > 24) tops.delete(tops.keys().next().value!)
+    if (kind === 'search' && (id === 'artists' || id === 'songs') && typeof fourth === 'string') {
+      let decoded = ''
+      try {
+        decoded = decodeURIComponent(fourth)
+      } catch {
+        throw new Error('无效搜索词')
       }
+      const index = await catalog(key, data)
+      const rows: SearchSongRow[] =
+        id === 'artists' ? matchSearchArtists(index.artists, decoded) : matchSearchSongs(index.songs, decoded)
+      return {
+        total: rows.length,
+        artist: id === 'artists' ? 'directory' : undefined,
+        read: async (position: number) => rows[position],
+      }
+    }
+    if (fourth !== undefined) throw new Error('榜单不存在')
+    if (kind === 'artist' && /^artist-[a-f0-9]{24}$/.test(id)) {
+      const top = await artistTop(name, data, id)
+      const rows = top?.rows ?? ('version' in data ? [] : (data.artistSongs[id] ?? []))
       return { total: rows.length, artist: id, read: async (index: number) => rows[index] }
     }
     const chart = charts.includes(id) && data.charts[id]
@@ -169,7 +278,7 @@ export function chartSource(read: Read) {
     const items = await rows(Array.from({ length: end - offset }, (_, i) => i + offset))
     return { ...base, items, ...(order ? { order } : {}), ...(end < total ? { next: String(end) } : {}) }
   }
-  return { remember, artists, browse, issue }
+  return { remember, artists, browse, issue, catalog, artistTop }
 }
 
 export function installContent(sdk: Sdk, read: Read) {
@@ -204,31 +313,94 @@ export function installContent(sdk: Sdk, read: Read) {
   })
   sdk.views.handle('board', {
     async select(input, window) {
-      const { issue, tab, artist } = input as { issue: string; tab: string; artist?: string }
-      await source.issue(issue)
+      const { issue, tab, artist, query, searchTab } = input as {
+        issue: string
+        tab: string
+        artist?: string
+        query?: string
+        searchTab?: SearchScope
+      }
+      const data = await source.issue(issue)
       if (!charts.includes(tab)) throw new Error('未知榜单')
       lastTab = tab
-      const state = { issue, tab, ...(navigation && { navigation }) }
-      if (!artist) return state
-      const row = source.artists.get(issue + ':' + artist)
-      if (!row || tab !== 'artists') throw new Error('未知歌手')
+      const state = {
+        issue,
+        tab,
+        ...(query ? { query } : {}),
+        ...(searchTab ? { searchTab } : {}),
+        ...(navigation && { navigation }),
+      }
+      if (!artist) return { issue, tab, ...(navigation && { navigation }) }
+      let row = source.artists.get(issue + ':' + artist)
+      if (!row && query) {
+        const index = await source.catalog(issue, data)
+        const found = index.artists.find((item) => item.id === artist)
+        if (found) {
+          row = {
+            title: found.title,
+            portraits: portraitCandidates([found.artworkUrl, ...(found.artworkFallbacks ?? [])]),
+          }
+          source.artists.set(issue + ':' + artist, row)
+        }
+      }
+      if (!row || (tab !== 'artists' && !query)) throw new Error('未知歌手')
       const { title, portraits } = row
-      if (!navigation) return { issue, tab, artist, title }
+      if (!navigation) return { ...state, artist, title }
       if (window !== page) {
         page = window
         avatars.clear()
       }
-      const bio = artistProfile(artist, title)
-      let avatar: string | undefined
-      for (const url of portraits) {
-        avatar = avatars.get(url) ?? await sdk.views.referenceArtwork({ url }).catch(() => undefined)
-        if (window !== page) break
-        if (avatar) {
-          avatars.set(url, avatar)
-          break
+      const avatarTask = (async () => {
+        for (const url of portraits) {
+          const ref = avatars.get(url) ?? (await sdk.views.referenceArtwork({ url }).catch(() => undefined))
+          if (window !== page) break
+          if (ref) {
+            avatars.set(url, ref)
+            return ref
+          }
         }
-      }
+        return undefined
+      })()
+      const bioTask = (async () => {
+        if (!read.bio) return undefined
+        const top = await source.artistTop(`${issue}:artist:${artist}`, data, artist).catch(() => undefined)
+        return read.bio(artist, top?.sources).catch(() => undefined)
+      })()
+      const [avatar, bio] = await Promise.all([avatarTask, bioTask])
       return { ...state, artist, title, ...(avatar && { avatar }), ...(bio && { bio }) }
+    },
+    async search(input) {
+      const { issue, tab, query, searchTab, explicitScope } = input as {
+        issue: string
+        tab: string
+        query?: string
+        searchTab?: SearchScope
+        explicitScope?: boolean
+      }
+      const data = await source.issue(issue)
+      if (!charts.includes(tab)) throw new Error('未知榜单')
+      const raw = typeof query === 'string' ? query.slice(0, 120) : ''
+      const trimmed = raw.trim()
+      if (!trimmed) {
+        return { issue, tab, query: '', ...(navigation && { navigation }) }
+      }
+      const index = await source.catalog(issue, data)
+      const matchedArtists = matchSearchArtists(index.artists, trimmed)
+      const matchedSongs = matchSearchSongs(index.songs, trimmed)
+      let scope: SearchScope = searchTab === 'artists' || searchTab === 'songs' ? searchTab : tab === 'artists' ? 'artists' : 'songs'
+      if (!explicitScope) {
+        if (scope === 'artists' && matchedArtists.length === 0 && matchedSongs.length > 0) scope = 'songs'
+        else if (scope === 'songs' && matchedSongs.length === 0 && matchedArtists.length > 0) scope = 'artists'
+      }
+      return {
+        issue,
+        tab,
+        query: raw,
+        searchTab: scope,
+        artistCount: matchedArtists.length,
+        songCount: matchedSongs.length,
+        ...(navigation && { navigation }),
+      }
     },
   })
   return source
