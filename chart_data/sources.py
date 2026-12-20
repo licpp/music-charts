@@ -504,7 +504,7 @@ def rthk(spec, requested):
         raise ValueError('historical issues require archived snapshots')
     url = f'https://www.rthk.hk/radio/radio2/programme/{spec.key}'
     soup = BeautifulSoup(read_url(url), 'html.parser')
-    chart = soup.select_one('.gistBlock:has(h2 a)')
+    chart = next((block for block in soup.select('.gistBlock') if block.select_one('h2 a')), None)
     if not chart:
         raise ValueError('missing RTHK chart')
     heading = chart.select_one('h2 a')
