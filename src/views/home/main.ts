@@ -3,7 +3,6 @@ import { sourceIcon } from '../../sourceIcons'
 import { rankGroups } from '../../rankDetails'
 import { artistSubtitle, billboardChartKey, koreanChartKey, retiredChartKey, rowBatch, rankedRows, validKoreanIssue, validKoreanRows, type Artist, type Row, type Snapshot as StoredSnapshot } from '../../snapshot'
 import { portraitCandidates } from '../../artwork'
-import { artistProfile } from '../../artistProfiles'
 import { browserPreview, cover, createPageArtwork } from './artwork'
 import { button, el } from './dom'
 import { createListControls } from './list-controls'
@@ -73,6 +72,10 @@ const navigation = document.querySelector<HTMLElement>('#categories .category-li
 const meta = document.querySelector<HTMLElement>('#week')!
 const notice = document.querySelector<HTMLElement>('#notice')!
 const chartPanel = document.querySelector<HTMLElement>('#chart')!
+const searchPanel = document.querySelector<HTMLElement>('#search-results')!
+const searchInput = document.querySelector<HTMLInputElement>('#chart-search')!
+const searchClear = document.querySelector<HTMLButtonElement>('#chart-search-clear')!
+const backToTopButton = document.querySelector<HTMLButtonElement>('#back-to-top')!
 const artistPanel = document.querySelector<HTMLElement>('#artist')!
 const categoryButtons = new Map<Category, HTMLButtonElement>()
 let snapshot: Snapshot | null = null
@@ -198,8 +201,27 @@ function showArtist(artist: Artist, origin: HTMLButtonElement) {
   const intro = el('header', '', 'artist-heading')
   const details = el('div', '', 'artist-copy')
   details.append(heading)
-  const bio = artistProfile(artist.id, artist.name)
-  if (bio) details.append(el('p', bio))
+  if (!browserPreview) {
+    void view.request('artistBio', { artist: artist.id }).then(result => {
+      if (typeof result !== 'string' || !result.trim() || !section.isConnected) return
+      const bioWrap = el('div', '', 'artist-bio-wrap')
+      const bioEl = el('p', result, 'artist-bio')
+      bioWrap.append(bioEl)
+      details.append(bioWrap)
+      requestAnimationFrame(() => {
+        if (!bioEl.isConnected || bioEl.scrollHeight <= bioEl.clientHeight + 2) return
+        let expanded = false
+        const toggle = button('展开', () => {
+          expanded = !expanded
+          bioEl.classList.toggle('expanded', expanded)
+          toggle.textContent = expanded ? '收起' : '展开'
+          toggle.setAttribute('aria-expanded', String(expanded))
+        }, 'bio-toggle')
+        toggle.setAttribute('aria-expanded', 'false')
+        bioWrap.append(toggle)
+      })
+    }, () => undefined)
+  }
   const urls = portraitCandidates([portrait?.artworkUrl, ...(portrait?.artworkFallbacks ?? [])])
   intro.append(cover({ urls, initial: artist.name, artist: artist.id }), details)
   const content = el('div')
@@ -709,6 +731,81 @@ async function load(retry?: HTMLButtonElement) {
   chartPages.clear()
   renderChart()
 }
+
+let searchToken = 0
+async function runChartSearch() {
+  const query = searchInput.value.trim()
+  searchClear.hidden = !query
+  if (!query) {
+    searchPanel.hidden = true
+    searchPanel.replaceChildren()
+    if (!artistHistory.length) chartPanel.hidden = false
+    return
+  }
+  const token = ++searchToken
+  if (!artistHistory.length) chartPanel.hidden = true
+  searchPanel.hidden = false
+  searchPanel.replaceChildren(el('p', '正在搜索…', 'empty'))
+  try {
+    const response = browserPreview
+      ? { artists: [], songs: [] }
+      : (await view.request('searchCharts', { query })) as { artists?: Row[], songs?: Row[] }
+    if (token !== searchToken) return
+    const artists = Array.isArray(response?.artists) ? response.artists : []
+    const songs = Array.isArray(response?.songs) ? response.songs : []
+    searchPanel.replaceChildren()
+    if (!artists.length && !songs.length) {
+      searchPanel.append(el('p', '未找到匹配的歌手或上榜歌曲。', 'empty'))
+      return
+    }
+    if (artists.length) {
+      searchPanel.append(el('h3', `歌手（${artists.length}）`, 'search-group-title'))
+      const list = el('div', '', 'search-artist-list')
+      for (const row of artists) {
+        const control = button(`${row.title}`, () => {
+          showArtist({ id: row.id, name: row.title }, control)
+        }, 'search-artist-chip')
+        list.append(control)
+      }
+      searchPanel.append(list)
+    }
+    if (songs.length) {
+      searchPanel.append(el('h3', `上榜歌曲（${songs.length}）`, 'search-group-title'))
+      const list = el('ul', '', 'search-song-list')
+      for (const row of songs) {
+        const item = el('li', '', 'search-song-item')
+        const credit = row.artists?.map(a => a.name).join(' / ') ?? ''
+        const label = credit ? `${row.title} — ${credit}` : row.title
+        const control = button(label, () => {
+          void openSearch(credit ? `${row.title} ${credit}` : row.title, control, row.title, credit)
+        }, 'search-song-btn')
+        item.append(control)
+        list.append(item)
+      }
+      searchPanel.append(list)
+    }
+  } catch {
+    if (token === searchToken) searchPanel.replaceChildren(el('p', '搜索暂时不可用，请重试。', 'empty'))
+  }
+}
+
+let searchTimer: number | undefined
+searchInput.addEventListener('input', () => {
+  window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => { void runChartSearch() }, 180)
+})
+searchClear.addEventListener('click', () => {
+  searchInput.value = ''
+  void runChartSearch()
+  searchInput.focus()
+})
+function syncBackToTop() {
+  backToTopButton.hidden = window.scrollY < window.innerHeight * 0.8
+}
+window.addEventListener('scroll', syncBackToTop, { passive: true })
+backToTopButton.addEventListener('click', () => {
+  window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+})
 
 if (!browserPreview) void connectAppearance()
 void load()

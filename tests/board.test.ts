@@ -24,7 +24,11 @@ it('declares every component used when entering and leaving an artist page', asy
   }
   const artist = 'artist-' + 'a'.repeat(24)
   expect(await send({ kind: 'open' })).toContain(initial.issue + ':chart:artists')
-  expect(await send({ kind: 'state', value: { ...initial, artist, title: '歌手甲' } })).toContain(
+  expect(
+    await send({ kind: 'state', value: { ...initial, query: '王菲', searchTab: 'artists', artistCount: 1, songCount: 2 } }),
+  ).toContain(initial.issue + ':search:artists:' + encodeURIComponent('王菲'))
+  expect(await send({ kind: 'state', value: { ...initial, query: '不存在', searchTab: 'artists', artistCount: 0, songCount: 0 } })).toEqual([])
+  expect(await send({ kind: 'state', value: { ...initial, artist, title: '歌手甲', bio: '完整简介内容' } })).toContain(
     initial.issue + ':artist:' + artist,
   )
   expect(await send({ kind: 'state', value: initial })).toContain(initial.issue + ':chart:artists')
