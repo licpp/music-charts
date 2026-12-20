@@ -201,27 +201,6 @@ function showArtist(artist: Artist, origin: HTMLButtonElement) {
   const intro = el('header', '', 'artist-heading')
   const details = el('div', '', 'artist-copy')
   details.append(heading)
-  if (!browserPreview) {
-    void view.request('artistBio', { artist: artist.id }).then(result => {
-      if (typeof result !== 'string' || !result.trim() || !section.isConnected) return
-      const bioWrap = el('div', '', 'artist-bio-wrap')
-      const bioEl = el('p', result, 'artist-bio')
-      bioWrap.append(bioEl)
-      details.append(bioWrap)
-      requestAnimationFrame(() => {
-        if (!bioEl.isConnected || bioEl.scrollHeight <= bioEl.clientHeight + 2) return
-        let expanded = false
-        const toggle = button('展开', () => {
-          expanded = !expanded
-          bioEl.classList.toggle('expanded', expanded)
-          toggle.textContent = expanded ? '收起' : '展开'
-          toggle.setAttribute('aria-expanded', String(expanded))
-        }, 'bio-toggle')
-        toggle.setAttribute('aria-expanded', 'false')
-        bioWrap.append(toggle)
-      })
-    }, () => undefined)
-  }
   const urls = portraitCandidates([portrait?.artworkUrl, ...(portrait?.artworkFallbacks ?? [])])
   intro.append(cover({ urls, initial: artist.name, artist: artist.id }), details)
   const content = el('div')

@@ -30,19 +30,9 @@ it('declares every component used when entering and leaving an artist page', asy
     await send({ kind: 'state', value: { ...initial, query: '王菲', searchTab: 'artists', artistCount: 1, songCount: 2 } }),
   ).toContain(initial.issue + ':search:artists:' + encodeURIComponent('王菲'))
   expect(await send({ kind: 'state', value: { ...initial, query: '不存在', searchTab: 'artists', artistCount: 0, songCount: 0 } })).toEqual([])
-  expect(await send({ kind: 'state', value: { ...initial, artist, title: '歌手甲', bio: '完整简介内容' } })).toContain(
+  expect(await send({ kind: 'state', value: { ...initial, artist, title: '歌手甲' } })).toContain(
     initial.issue + ':artist:' + artist,
   )
-  const profile = { profile: true, issue: initial.issue, artist, visit: 5, bio: '新简介' }
-  await send({ kind: 'state', value: { ...initial, artist, visit: 5, title: '歌手甲' } })
-  expect(await send({ kind: 'state', value: profile })).toEqual([])
-  expect(texts).toContain('新简介')
-  await send({ kind: 'state', value: { ...profile, visit: 4, bio: '过期' } })
-  expect(texts).not.toContain('过期')
-  await send({ kind: 'state', value: initial })
-  await send({ kind: 'state', value: { ...profile, visit: 6, bio: '先到的缓存' } })
-  expect(texts).not.toContain('先到的缓存')
-  await send({ kind: 'state', value: { ...initial, artist, visit: 6, title: '歌手甲' } })
-  expect(texts).toContain('先到的缓存')
+  expect(texts).toContain('歌手甲')
   expect(await send({ kind: 'state', value: initial })).toContain(initial.issue + ':chart:artists')
 })

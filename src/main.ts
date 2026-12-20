@@ -1,7 +1,6 @@
 import { openingIndex } from './open-issue'
 import type { ArtworkRef, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { registerCommands } from 'virtual:bmplugin/commands'
-import { createArtistBioReader } from './artistProfiles'
 import { artworkCandidates } from './artwork'
 import { payloadObject, songActions } from './song-actions'
 import { installContent, matchSearchArtists, matchSearchSongs } from './content'
@@ -105,7 +104,6 @@ export function activate(sdk: Sdk): void {
     if (typeof artist === 'string' && /^artist-[a-f0-9]{24}$/.test(artist)) return 'artist:' + artist
   }
 
-  const readArtistBio = createArtistBioReader(sdk)
 
   async function searchCatalog(data: Issue): Promise<SearchCatalog> {
     if (!('version' in data)) {
@@ -119,7 +117,6 @@ export function activate(sdk: Sdk): void {
     page: feed.chartPage,
     top: artistTop,
     search: searchCatalog,
-    bio: readArtistBio,
   })
 
   const hasView = (window: string) => views.has(window)
@@ -221,14 +218,6 @@ export function activate(sdk: Sdk): void {
         return reference
       }))
       return references.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-    },
-    async artistBio(payload, window) {
-      const session = views.get(window)
-      const { artist } = payloadObject(payload)
-      if (!session || typeof artist !== 'string' || !/^artist-[a-f0-9]{24}$/.test(artist)) return null
-      const top = session.tops.get(artist) ?? (await artistTop(session.data, artist).catch(() => undefined))
-      if (top) session.tops.set(artist, top)
-      return (await readArtistBio(artist, top?.sources)) ?? null
     },
     async searchCharts(payload, window) {
       const session = views.get(window)

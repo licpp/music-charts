@@ -9,7 +9,6 @@ import {
   artistSubtitle,
   rowBatch,
   koreanChartKey,
-  type ArtistSource,
   type Row,
   type Snapshot,
   type ArtistTop,
@@ -22,7 +21,6 @@ type Read = {
   page(index: PagedIndex, chart: string, offset: number, previous: Row[]): Promise<Row[]>
   top(data: Issue, artist: string): Promise<ArtistTop | undefined>
   search?(data: Issue): Promise<SearchCatalog>
-  bio?(artist: string, sources?: readonly ArtistSource[]): Promise<string | undefined>
 }
 const charts = ['artists', 'mandarin', 'english', 'japanese', 'korean', 'acg', 'original', 'billboard-hot-100']
 
@@ -298,7 +296,6 @@ export function installContent(sdk: Sdk, read: Read) {
   let lastTab = 'artists'
   // Artwork handles belong to a page instance. Never reuse them across pages.
   let page = ''
-  let selection = 0
   const avatars = new Map<string, string>()
   start.set(sdk, async () => {
     const info = await sdk.host.getInfo()
@@ -320,7 +317,6 @@ export function installContent(sdk: Sdk, read: Read) {
   })
   sdk.views.handle('board', {
     async select(input, window) {
-      const visit = ++selection
       const { issue, tab, artist, query, searchTab } = input as {
         issue: string
         tab: string
@@ -371,22 +367,9 @@ export function installContent(sdk: Sdk, read: Read) {
       })()
       // A local artwork handle is cheap. Network requests must never gate navigation.
       const avatar = await avatarTask
-      const detail = { ...state, artist, title, visit, ...(avatar && { avatar }) }
-      if (read.bio && visit === selection) {
-        const bio = read.bio
-        void source.artistTop(issue + ':artist:' + artist, data, artist)
-          .then(top => visit === selection ? bio(artist, top?.sources) : undefined)
-          .then(text => {
-            if (text && visit === selection && page === window) {
-              return sdk.views.post(window, 'profile', { profile: true, issue, artist, visit, bio: text })
-            }
-          })
-          .catch(() => undefined)
-      }
-      return detail
+      return { ...state, artist, title, ...(avatar && { avatar }) }
     },
     async search(input) {
-      ++selection
       const { issue, tab, query, searchTab, explicitScope } = input as {
         issue: string
         tab: string

@@ -127,7 +127,7 @@ def update_cached(cache, keys, lookup, path):
     write(path, cache)
 
 
-def enrich(snapshot, charts, reviews, extra, cache_dir):
+def enrich(snapshot, charts, reviews, extra, cache_dir, *, portraits_only=False):
     detail_path = cache_dir / 'netease-artist-urls.json'
     probe_path = cache_dir / 'image-sha256.json'
     details = read(detail_path) if detail_path.exists() else {}
@@ -140,7 +140,7 @@ def enrich(snapshot, charts, reviews, extra, cache_dir):
 
     portraits = {artist: list(filter(None, (details.get(key) if platform == 'netease' else QQ_PORTRAIT.format(key)
                                              for platform, key in items))) for artist, items in sources.items()}
-    groups = recording_candidates(charts, reviews, extra)
+    groups = {} if portraits_only else recording_candidates(charts, reviews, extra)
     playlists = [chart['rows'] for chart in snapshot['charts'].values() if chart['kind'] != 'artists']
     playlists.extend(snapshot['artistSongs'].values())
     recordings = {}
@@ -150,7 +150,10 @@ def enrich(snapshot, charts, reviews, extra, cache_dir):
             artwork_url(row.get('artworkUrl')), *groups.get(row['id'], [])
         ]))))
     qq_default = QQ_PORTRAIT.format('00000000000000')
-    update_cached(probes, {url for items in [*portraits.values(), *recordings.values()] for url in items}
+    candidates = list(portraits.values())
+    if not portraits_only:
+        candidates.extend(recordings.values())
+    update_cached(probes, {url for items in candidates for url in items}
                   | {qq_default}, probe, probe_path)
 
     # Default portraits and responses shared by distinct canonical artists are not proof of identity.
@@ -166,6 +169,9 @@ def enrich(snapshot, charts, reviews, extra, cache_dir):
             if probes.get(url) and probes[url] not in rejected and url.split('?')[0] not in song_assets:
                 row['artworkUrl'] = url
                 break
+
+    if portraits_only:
+        return snapshot
 
     # Re-request the same NetEase image at a smaller size when the original does not fit
     # the native proxy's body or dimension limit. No recording or album IDs change.

@@ -41,8 +41,6 @@ export default defineBmpluginConfig({
         scope: {
           allow: [
             { origin: 'https://licpp.github.io', pathPrefix: '/music-charts/data/', methods: ['GET'] },
-            { origin: 'https://music.163.com', pathPrefix: '/api/artist/head/info/get', methods: ['GET'] },
-            { origin: 'https://u.y.qq.com', pathPrefix: '/cgi-bin/musicu.fcg', methods: ['GET'] },
             ...artworkPermissions,
           ],
         },

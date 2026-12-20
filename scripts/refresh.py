@@ -11,6 +11,7 @@ from chart_data.circle import parse, attach
 from chart_data.identity import load_artist_aliases, load_artist_profiles
 from chart_data.rankings import build_snapshot, select_issues, COMPOSITES
 from scripts.export_feed import export
+from scripts.enrich_artwork import enrich
 from scripts.generate import read, write, public_snapshot
 
 
@@ -56,6 +57,7 @@ def refresh(work, target, lexicon, today):
     # A source may correct credits or ranks without changing its issue date.
     signature = {k: [v['issue'], [[r['rank'], r['id'], r['title'], r.get('artists')] for r in v['rows']]]
                  for k, v in selected.items()}
+    signature['portraitSchema'] = 1
     signature['circle'] = [end.isoformat(), [r['id'] for r in snapshot['charts']['korean']['rows']]]
     digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     marker = target / 'refresh.json'
@@ -64,6 +66,9 @@ def refresh(work, target, lexicon, today):
         return
     snapshot['preview'] = False
     snapshot['artworkRevision'] = previous.get('artworkRevision', 0) + 1
+    enrich(snapshot, selected, reviews, {}, cache.parent, portraits_only=True)
+    require(any(row.get('artworkUrl') for row in snapshot['charts']['artists']['rows'][:40]),
+            'artist portraits unavailable, retaining the published feed')
     write(work / 'weekly.json', public_snapshot(snapshot))
     top = work / 'top.json'
     if not top.exists():
