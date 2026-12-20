@@ -1,6 +1,7 @@
 """Publish only complete chart sets. Keep observations separate from the weekly feed key."""
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from datetime import date, timedelta
@@ -83,6 +84,18 @@ def refresh(work, target, lexicon, today):
         if len(name.parts) > 1 and (str(name) in seen or not (target / name).exists()):
             seen[str(name)] = today.isoformat()
         (target / name).write_bytes(path.read_bytes())
+    # Files in a published seed remain reachable even after the rolling
+    # cache expires. Remove them from expiry tracking, including artist shards.
+    seed = Path('src/generated/artist-index.json')
+    pending = [seed]
+    pinned = set()
+    while pending:
+        for file in re.findall(r'"([0-9a-f]{64}\.json)"', pending.pop().read_text()):
+            if file in pinned:
+                continue
+            pinned.add(file)
+            seen.pop('pages/' + file, None)
+            pending.append(target / 'pages' / file)
     for name, stamp in list(seen.items()):
         if (today - date.fromisoformat(stamp)).days > 10:
             path = target / name

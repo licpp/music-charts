@@ -1,3 +1,4 @@
+import { openingIndex } from './open-issue'
 import type { ArtworkRef, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { registerCommands } from 'virtual:bmplugin/commands'
 import { createArtistBioReader } from './artistProfiles'
@@ -75,19 +76,13 @@ export function activate(sdk: Sdk): void {
   async function getIssue(): Promise<Issue | null> {
     if (snapshot?.preview) return snapshot
     const indexed = feed.current()
-    // Give the packaged issue a short window to supply the first page with no storage round trip.
-    // After that, prefer a stored issue on startup, including when the device is offline.
-    const seedAge = seed ? Date.now() - Date.parse(seed.week) : Infinity
-    if (seed && seedAge < 7 * 86_400_000) {
-      void legacyCache()
-      const available = await Promise.race([feed.stored(), Promise.resolve(undefined)])
-      return bestIssue(available, snapshot, seed)
-    }
     const [stored, cached] = await Promise.all([feed.stored(), legacyCache()])
     const usable = bestIssue(stored, cached, seed)
     if (usable) {
+      // Pin one consistent revision per view, but allow a fast online check
+      // to replace the bundled or cached revision before opening the board.
       void indexed.then(value => { if (!value) void legacyRefresh() })
-      return usable
+      return bestIssue(await openingIndex(indexed), usable)
     }
     return await indexed ?? await legacyRefresh()
   }
