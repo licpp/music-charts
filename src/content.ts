@@ -136,6 +136,7 @@ export function chartSource(read: Read) {
   const artists = new Map<string, { title: string; portraits: string[] }>()
   const orders = new Map<string, { ids: string[]; digest: string }>()
   const tops = new Map<string, ArtistTop>()
+  const loading = new Map<string, Promise<ArtistTop | undefined>>()
   const catalogs = new Map<string, Promise<SearchCatalog>>()
   function remember(data: Issue) {
     const key = revision(data)
@@ -167,12 +168,17 @@ export function chartSource(read: Read) {
   async function artistTop(name: string, data: Issue, id: string): Promise<ArtistTop | undefined> {
     const cached = tops.get(name)
     if (cached) return cached
-    const top = await read.top(data, id)
-    if (top) {
-      tops.set(name, top)
-      if (tops.size > 24) tops.delete(tops.keys().next().value!)
-    }
-    return top
+    const existing = loading.get(name)
+    if (existing) return existing
+    const task = read.top(data, id).then(top => {
+      if (top) {
+        tops.set(name, top)
+        if (tops.size > 24) tops.delete(tops.keys().next().value!)
+      }
+      return top
+    }).finally(() => loading.delete(name))
+    loading.set(name, task)
+    return task
   }
   async function directory(name: string) {
     const [key, kind, id, fourth, ...extra] = name.split(':')
@@ -292,6 +298,7 @@ export function installContent(sdk: Sdk, read: Read) {
   let lastTab = 'artists'
   // Artwork handles belong to a page instance. Never reuse them across pages.
   let page = ''
+  let selection = 0
   const avatars = new Map<string, string>()
   start.set(sdk, async () => {
     const info = await sdk.host.getInfo()
@@ -313,6 +320,7 @@ export function installContent(sdk: Sdk, read: Read) {
   })
   sdk.views.handle('board', {
     async select(input, window) {
+      const visit = ++selection
       const { issue, tab, artist, query, searchTab } = input as {
         issue: string
         tab: string
@@ -361,15 +369,24 @@ export function installContent(sdk: Sdk, read: Read) {
         }
         return undefined
       })()
-      const bioTask = (async () => {
-        if (!read.bio) return undefined
-        const top = await source.artistTop(`${issue}:artist:${artist}`, data, artist).catch(() => undefined)
-        return read.bio(artist, top?.sources).catch(() => undefined)
-      })()
-      const [avatar, bio] = await Promise.all([avatarTask, bioTask])
-      return { ...state, artist, title, ...(avatar && { avatar }), ...(bio && { bio }) }
+      // A local artwork handle is cheap. Network requests must never gate navigation.
+      const avatar = await avatarTask
+      const detail = { ...state, artist, title, visit, ...(avatar && { avatar }) }
+      if (read.bio && visit === selection) {
+        const bio = read.bio
+        void source.artistTop(issue + ':artist:' + artist, data, artist)
+          .then(top => visit === selection ? bio(artist, top?.sources) : undefined)
+          .then(text => {
+            if (text && visit === selection && page === window) {
+              return sdk.views.post(window, 'profile', { profile: true, issue, artist, visit, bio: text })
+            }
+          })
+          .catch(() => undefined)
+      }
+      return detail
     },
     async search(input) {
+      ++selection
       const { issue, tab, query, searchTab, explicitScope } = input as {
         issue: string
         tab: string

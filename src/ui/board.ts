@@ -26,11 +26,28 @@ type State = {
   title?: string
   avatar?: string
   bio?: string
+  visit?: number
+  profile?: boolean
 }
 
 export default defineView<State>((root, initial) => {
+  // A cached profile can arrive before the route commits. Only the matching
+  // visit may append it, and the TrackList must keep its identity and scroll.
+  let active: { key: string; text: HTMLElement } | undefined
+  let pending: { key: string; bio: string } | undefined
+  const description = (value: string) => element('Text', { value, tone: 'secondary', lines: 3 })
   const update = (state: State) => {
-    const { issue, tab, query, searchTab, artistCount, songCount, artist, title, avatar, bio, navigation } = state
+    const key = [state.issue, state.artist, state.visit].join(':')
+    if (state.profile) {
+      if (!state.bio) return
+      if (active?.key === key) active.text.append(description(state.bio))
+      else pending = { key, bio: state.bio }
+      return
+    }
+    active = undefined
+    const resolvedBio = state.bio ?? (pending?.key === key ? pending.bio : undefined)
+    pending = undefined
+    const { issue, tab, query, searchTab, artistCount, songCount, artist, title, avatar, navigation } = state
     const other = more.some(([id]) => tab === id)
     const trimmed = (query ?? '').trim()
     const activeSearchTab: SearchScope = searchTab === 'songs' ? 'songs' : 'artists'
@@ -46,6 +63,11 @@ export default defineView<State>((root, initial) => {
       },
     })
     if (artist) {
+      const text = element('Stack', { direction: 'column', gap: 'small' },
+        element('Text', { value: title ?? '', lines: 1, tone: 'primary' }),
+        ...(resolvedBio ? [description(resolvedBio)] : []),
+      )
+      active = { key, text }
       const header = [
         element(
           'Stack',
@@ -54,12 +76,7 @@ export default defineView<State>((root, initial) => {
             ? [element('Button', { label: '‹ 返回', tone: 'secondary', onPress: () => select(tab) })]
             : []),
           ...(avatar ? [element('Artwork', { artwork: avatar, shape: 'avatar', label: title ?? '歌手头像' })] : []),
-          element(
-            'Stack',
-            { direction: 'column', gap: 'small' },
-            element('Text', { value: title ?? '', lines: 1, tone: 'primary' }),
-            ...(bio ? [element('Text', { value: bio, tone: 'secondary', lines: 3 })] : []),
-          ),
+          text,
         ),
       ]
       const list = element('TrackList', {

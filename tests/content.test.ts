@@ -49,7 +49,7 @@ describe('standard and webview chart content', () => {
         ...(navigation && { 'standard-navigation': 1 }),
       } }) },
       extensions: { provide: vi.fn() },
-      views: { open, handle, referenceArtwork },
+      views: { open, handle, referenceArtwork, post: vi.fn() },
     } as unknown as Sdk
     const bio = vi.fn().mockResolvedValue('新加坡流行歌手。')
     const source = installContent(sdk, {
@@ -74,16 +74,19 @@ describe('standard and webview chart content', () => {
     const detail = { ...board, title: artist.title, artist: artist.id }
     if (navigation) {
       const state = await select(input, 'page1')
-      expect(state).toEqual({ ...detail, avatar: 'portrait', bio: '新加坡流行歌手。' })
+      expect(state).toEqual({ ...detail, avatar: 'portrait', visit: expect.any(Number) })
+      await vi.waitFor(() => expect(sdk.views.post).toHaveBeenCalledWith('page1', 'profile', {
+        profile: true, issue, artist: artist.id, visit: state.visit, bio: '新加坡流行歌手。',
+      }))
       expect(bio).toHaveBeenCalledWith(artist.id, expect.arrayContaining([expect.objectContaining({ source: 'netease-artist-9272' })]))
-      expect(await select(input, 'page1')).toEqual(state)
+      expect(await select(input, 'page1')).toEqual({ ...state, visit: state.visit + 1 })
       expect(referenceArtwork).toHaveBeenCalledTimes(1)
       expect(referenceArtwork).toHaveBeenCalledWith({ url: artist.artworkUrl })
       referenceArtwork.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce('small')
-      expect(await select(input, 'page2')).toEqual({ ...detail, bio: state.bio, avatar: 'small' })
+      expect(await select(input, 'page2')).toEqual({ ...detail, visit: expect.any(Number), avatar: 'small' })
       expect(referenceArtwork).toHaveBeenLastCalledWith({ url: thumbnail })
       referenceArtwork.mockRejectedValue(new Error('unavailable'))
-      expect(await select(input, 'page3')).toEqual({ ...detail, bio: state.bio })
+      expect(await select(input, 'page3')).toEqual({ ...detail, visit: expect.any(Number) })
     } else {
       expect(await select(input, 'page1')).toEqual(detail)
       expect(referenceArtwork).not.toHaveBeenCalled()
@@ -110,7 +113,7 @@ describe('standard and webview chart content', () => {
     const sdk = {
       host: { getInfo: async () => ({ protocols: { 'standard-ui': 1, 'player.queue-entries': 1, 'standard-navigation': 1 } }) },
       extensions: { provide: vi.fn() },
-      views: { open: vi.fn(), handle, referenceArtwork: vi.fn().mockResolvedValue('wf-avatar') },
+      views: { open: vi.fn(), handle, post: vi.fn(), referenceArtwork: vi.fn().mockResolvedValue('wf-avatar') },
     } as unknown as Sdk
     const wfId = 'artist-' + 'f'.repeat(24)
     const source = installContent(sdk, {
@@ -133,7 +136,10 @@ describe('standard and webview chart content', () => {
     const songResults = await source.browse({ directory: `${rev}:search:songs:${encodeURIComponent('王菲')}` })
     expect(songResults.items[0]).toMatchObject({ title: '红豆', subtitle: '华语榜 #18' })
     const artistDetail = await select({ issue: rev, tab: 'mandarin', artist: wfId, query: '王菲', searchTab: 'artists' }, 'page1')
-    expect(artistDetail).toMatchObject({ artist: wfId, title: '王菲', avatar: 'wf-avatar', bio: '中国著名女歌手，代表作《红豆》。' })
+    expect(artistDetail).toMatchObject({ artist: wfId, title: '王菲', avatar: 'wf-avatar' })
+    await vi.waitFor(() => expect(sdk.views.post).toHaveBeenCalledWith('page1', 'profile', expect.objectContaining({
+      artist: wfId, visit: artistDetail.visit, bio: '中国著名女歌手，代表作《红豆》。',
+    })))
   })
   it('resumes the previous browsing position on reopen and preserves the selected tab across issue updates', async () => {
     let data = structuredClone(seed) as PagedIndex
@@ -277,4 +283,36 @@ describe('standard and webview chart content', () => {
       await expect(source.browse({ directory: top + suffix })).rejects.toThrow()
     }
   })
+})
+
+it('enters immediately, shares the pending list read and discards late biographies', async () => {
+  const data = structuredClone(seed) as PagedIndex
+  const handle = vi.fn()
+  const post = vi.fn()
+  const sdk = {
+    host: { getInfo: async () => ({ protocols: { 'standard-ui': 1, 'player.queue-entries': 1, 'standard-navigation': 1 } }) },
+    extensions: { provide: vi.fn() },
+    views: { open: vi.fn(), handle, post },
+  } as unknown as Sdk
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const top = vi.fn(async () => { await gate; return { rows: [makeRow(0)], sources: [] } })
+  let finish!: (bio: string) => void
+  const bio = vi.fn(() => new Promise<string>(resolve => { finish = resolve }))
+  const source = installContent(sdk, { issue: async () => data, page: async () => [], top, bio })
+  await openCharts(sdk)
+  const issue = source.remember(data)
+  source.artists.set(issue + ':' + artist, { title: '歌手', portraits: [] })
+  const { select } = handle.mock.calls[0][1]
+  const state = await select({ issue, artist, tab: 'artists' }, 'page')
+  expect(state.title).toBe('歌手')
+  const list = source.browse({ directory: issue + ':artist:' + artist })
+  release()
+  expect((await list).items).toHaveLength(1)
+  expect(top).toHaveBeenCalledTimes(1)
+  expect(bio).toHaveBeenCalledTimes(1)
+  await select({ issue, tab: 'artists' }, 'page')
+  finish('过期简介')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(post).not.toHaveBeenCalled()
 })
