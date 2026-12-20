@@ -52,7 +52,9 @@ def refresh(work, target, lexicon, today):
                         for e in r['evidence'] if issues[e['source']]['complete']}
             require(len(families) >= 2, key + ': missing independent evidence')
     print(audit['counts'], 'identity review candidates:', len(audit['identityCollisions']))
-    signature = {k: [v['issue'], [r['id'] for r in v['rows']]] for k, v in selected.items()}
+    # A source may correct credits or ranks without changing its issue date.
+    signature = {k: [v['issue'], [[r['rank'], r['id'], r['title'], r.get('artists')] for r in v['rows']]]
+                 for k, v in selected.items()}
     signature['circle'] = [end.isoformat(), [r['id'] for r in snapshot['charts']['korean']['rows']]]
     digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     marker = target / 'refresh.json'
@@ -74,12 +76,11 @@ def refresh(work, target, lexicon, today):
     export(snapshot, staging, details)
     inventory = target / 'retention.json'
     seen = read(inventory) if inventory.exists() else {}
-    for directory in ('parts', 'pages'):
-        for path in (target / directory).glob('*.json'):
-            seen.setdefault(str(path.relative_to(target)), today.isoformat())
+    # Never age out files already shipped with prior plugin seed indexes.
+    # Only this job's own newly generated objects participate in retention.
     for path in staging.rglob('*.json'):
         name = path.relative_to(staging)
-        if len(name.parts) > 1:
+        if len(name.parts) > 1 and (str(name) in seen or not (target / name).exists()):
             seen[str(name)] = today.isoformat()
         (target / name).write_bytes(path.read_bytes())
     for name, stamp in list(seen.items()):
