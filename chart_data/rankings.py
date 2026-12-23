@@ -281,6 +281,7 @@ def build_snapshot(snapshots, cutoff, reviews=None, method='balanced', previous=
     artist_songs = defaultdict(list)
     candidate_counts = Counter()
     unknown = []
+    source_only = []
     missing = []
     rollups = []
     unresolved_credits = []
@@ -335,6 +336,13 @@ def build_snapshot(snapshots, cutoff, reviews=None, method='balanced', previous=
             })
         relevant = [x for cat in sorted(associated) for x in genres[cat][-1:] if x['id'] == rec_id]
         if not relevant:
+            # Preserve a verified source placement for discovery, without
+            # guessing a language or granting composite/artist points.
+            complete = [sight for sight in sights if sight[0]['complete']]
+            if complete:
+                chart, source_row = sights_best(complete)
+                source_only.append({**display, 'rank': source_row['rank'],
+                                    'sourceLabel': SOURCES[chart['source']].label})
             continue
         # A song eligible for several lists contributes only once to the artist.
         row = max(relevant, key=lambda item: (not item.get('supplemental'), item['score'], item['support']))
@@ -387,7 +395,7 @@ def build_snapshot(snapshots, cutoff, reviews=None, method='balanced', previous=
     assert {item['id'] for item in rollups} == {item['id'] for rows in artist_songs.values() for item in rows}
     return {
         'week': cutoff.isoformat(), 'preview': True, 'charts': charts,
-        'artistSongs': dict(artist_songs),
+        'artistSongs': dict(artist_songs), 'sourceOnly': source_only,
         'sourceIssues': {key: {'issue': chart['issue'], 'complete': chart['complete'],
                                'depth': chart['depth'], 'observed': len(chart['rows']),
                                'url': chart['url']}

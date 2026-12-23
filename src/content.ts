@@ -37,10 +37,12 @@ export function revision(data: Issue) {
 }
 
 function normalizeQuery(query: string) {
-  return query.trim().toLowerCase().replace(/\s+/g, ' ')
+  const compact = query.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+  // Ignore typographic separators, but preserve punctuation-only titles.
+  return compact.replace(/[.·・_’'‐‑–—-]/g, '') || compact
 }
 
-function fallbackSearchCatalog(data: Issue): SearchCatalog {
+export function fallbackSearchCatalog(data: Issue): SearchCatalog {
   const artists = data.charts.artists?.rows ?? []
   const byId = new Map<string, { row: Row; labels: string[] }>()
   for (const key of charts) {
@@ -85,6 +87,7 @@ export function matchSearchArtists(artists: readonly Row[], rawQuery: string): R
 export function matchSearchSongs(songs: readonly SearchSongRow[], rawQuery: string): SearchSongRow[] {
   const query = normalizeQuery(rawQuery)
   if (!query) return []
+  const terms = rawQuery.trim().split(/\s+/).map(normalizeQuery).filter(Boolean)
   const hits: { row: SearchSongRow; score: number }[] = []
   for (const row of songs) {
     const title = normalizeQuery(row.title)
@@ -95,6 +98,7 @@ export function matchSearchSongs(songs: readonly SearchSongRow[], rawQuery: stri
     else if (credits.some((name) => name === query)) score = 2
     else if (title.includes(query)) score = 3
     else if (credits.some((name) => name.includes(query))) score = 4
+    else if (terms.length > 1 && terms.every(term => title.includes(term) || credits.some(name => name.includes(term)))) score = 5
     if (score >= 0) hits.push({ row, score })
   }
   hits.sort((a, b) => a.score - b.score || a.row.rank - b.row.rank)
@@ -156,9 +160,10 @@ export function chartSource(read: Read) {
   function catalog(key: string, data: Issue): Promise<SearchCatalog> {
     let pending = catalogs.get(key)
     if (!pending) {
-      pending = (read.search ? read.search(data) : Promise.resolve(fallbackSearchCatalog(data))).catch(() =>
-        fallbackSearchCatalog(data),
-      )
+      pending = (read.search ? read.search(data) : Promise.resolve(fallbackSearchCatalog(data))).catch(() => {
+        if (catalogs.get(key) === pending) catalogs.delete(key)
+        throw new Error('榜单搜索数据加载失败，请重新搜索')
+      })
       catalogs.set(key, pending)
     }
     return pending
@@ -291,6 +296,7 @@ export function installContent(sdk: Sdk, read: Read) {
     { id: 'library', contract: 'bilimusic.content.browse', version: 1 },
     async ({ input }) => (await source.browse(input as BrowseRequest)) as Json,
   )
+  let headerSearch = false
   let navigation = false
   let openedIssue = ''
   let lastTab = 'artists'
@@ -305,6 +311,7 @@ export function installContent(sdk: Sdk, read: Read) {
     }
     const data = await read.issue()
     if (!data) throw new Error('榜单暂时无法读取')
+    headerSearch = info.features?.includes('standard-ui.header-search') ?? false
     const nextNavigation = info.protocols['standard-navigation'] === 1
     const rev = source.remember(data)
     if (openedIssue === rev && navigation === nextNavigation) {
@@ -312,7 +319,7 @@ export function installContent(sdk: Sdk, read: Read) {
       return
     }
     navigation = nextNavigation
-    await sdk.views.open('board', { issue: rev, tab: lastTab, ...(navigation && { navigation }) })
+    await sdk.views.open('board', { issue: rev, tab: lastTab, ...(headerSearch && { headerSearch: true }), ...(navigation && { navigation }) })
     openedIssue = rev
   })
   sdk.views.handle('board', {
@@ -332,9 +339,9 @@ export function installContent(sdk: Sdk, read: Read) {
         tab,
         ...(query ? { query } : {}),
         ...(searchTab ? { searchTab } : {}),
-        ...(navigation && { navigation }),
+        ...(headerSearch && { headerSearch: true }), ...(navigation && { navigation }),
       }
-      if (!artist) return { issue, tab, ...(navigation && { navigation }) }
+      if (!artist) return { issue, tab, ...(headerSearch && { headerSearch: true }), ...(navigation && { navigation }) }
       let row = source.artists.get(issue + ':' + artist)
       if (!row && query) {
         const index = await source.catalog(issue, data)
@@ -369,6 +376,13 @@ export function installContent(sdk: Sdk, read: Read) {
       const avatar = await avatarTask
       return { ...state, artist, title, ...(avatar && { avatar }) }
     },
+    async searchVideos(input) {
+      const { query, issue, tab } = input as { query: string; issue: string; tab: string }
+      if (typeof query !== 'string' || !query.trim() || query.length > 120 || !charts.includes(tab)) throw new Error('无效搜索词')
+      await source.issue(issue)
+      await sdk.workspace.open({ kind: 'search', query: query.trim() })
+      return { issue, tab, query, artistCount: 0, songCount: 0, searchTab: 'songs', headerSearch, navigation }
+    },
     async search(input) {
       const { issue, tab, query, searchTab, explicitScope } = input as {
         issue: string
@@ -382,7 +396,7 @@ export function installContent(sdk: Sdk, read: Read) {
       const raw = typeof query === 'string' ? query.slice(0, 120) : ''
       const trimmed = raw.trim()
       if (!trimmed) {
-        return { issue, tab, query: '', ...(navigation && { navigation }) }
+        return { issue, tab, query: '', ...(headerSearch && { headerSearch: true }), ...(navigation && { navigation }) }
       }
       const index = await source.catalog(issue, data)
       const matchedArtists = matchSearchArtists(index.artists, trimmed)
@@ -399,7 +413,7 @@ export function installContent(sdk: Sdk, read: Read) {
         searchTab: scope,
         artistCount: matchedArtists.length,
         songCount: matchedSongs.length,
-        ...(navigation && { navigation }),
+        ...(headerSearch && { headerSearch: true }), ...(navigation && { navigation }),
       }
     },
   })

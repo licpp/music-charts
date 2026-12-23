@@ -131,6 +131,7 @@ function updateNavigation() {
 }
 
 function selectCategory(key: Category) {
+  if (!searchForm.hidden) showSearch(false)
   if (key === category) {
     while (artistHistory.length) backToResults()
     return
@@ -169,7 +170,8 @@ function backToResults() {
     previous.section.hidden = false
     previous.page.resume()
   } else {
-    chartPanel.hidden = false
+    chartPanel.hidden = searchPanel.childElementCount > 0
+    searchPanel.hidden = !chartPanel.hidden
     chartPage?.page?.resume()
   }
   entry.origin.focus({ preventScroll: true })
@@ -187,6 +189,7 @@ function showArtist(artist: Artist, origin: HTMLButtonElement) {
     if (chartPage) chartPage.scroll = scroll
     chartPage?.page?.pause()
     chartPanel.hidden = true
+    searchPanel.hidden = true
   }
 
   const section = el('section')
@@ -714,15 +717,15 @@ async function load(retry?: HTMLButtonElement) {
 let searchToken = 0
 async function runChartSearch() {
   const query = searchInput.value.trim()
-  searchClear.hidden = !query
+  const token = ++searchToken
   if (!query) {
     searchPanel.hidden = true
     searchPanel.replaceChildren()
     if (!artistHistory.length) chartPanel.hidden = false
     return
   }
-  const token = ++searchToken
-  if (!artistHistory.length) chartPanel.hidden = true
+  while (artistHistory.length) backToResults()
+  chartPanel.hidden = true
   searchPanel.hidden = false
   searchPanel.replaceChildren(el('p', '正在搜索…', 'empty'))
   try {
@@ -734,7 +737,9 @@ async function runChartSearch() {
     const songs = Array.isArray(response?.songs) ? response.songs : []
     searchPanel.replaceChildren()
     if (!artists.length && !songs.length) {
-      searchPanel.append(el('p', '未找到匹配的歌手或上榜歌曲。', 'empty'))
+      const more = el('button', '去 B 站搜索', 'song-action')
+      more.onclick = () => { void openSearch(query, more, query) }
+      searchPanel.append(el('p', '本期榜单未收录匹配的歌手或歌曲。', 'empty'), more)
       return
     }
     if (artists.length) {
@@ -754,7 +759,7 @@ async function runChartSearch() {
       for (const row of songs) {
         const item = el('li', '', 'search-song-item')
         const credit = row.artists?.map(a => a.name).join(' / ') ?? ''
-        const label = credit ? `${row.title} — ${credit}` : row.title
+        const label = [row.title, credit, 'chartLabel' in row ? row.chartLabel : ''].filter(Boolean).join(' — ')
         const control = button(label, () => {
           void openSearch(credit ? `${row.title} ${credit}` : row.title, control, row.title, credit)
         }, 'search-song-btn')
@@ -768,16 +773,32 @@ async function runChartSearch() {
   }
 }
 
-let searchTimer: number | undefined
-searchInput.addEventListener('input', () => {
-  window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => { void runChartSearch() }, 180)
-})
-searchClear.addEventListener('click', () => {
-  searchInput.value = ''
+const searchForm = document.querySelector<HTMLFormElement>('#chart-form')!
+const openChartSearch = document.querySelector<HTMLButtonElement>('#open-search')!
+function showSearch(open: boolean) {
+  searchForm.hidden = !open
+  openChartSearch.hidden = open
+  openChartSearch.setAttribute('aria-expanded', String(open))
+  searchForm.parentElement?.classList.toggle('searching', open)
+  if (open) searchInput.focus()
+  else {
+    searchInput.value = ''
+    void runChartSearch()
+    openChartSearch.focus()
+  }
+}
+openChartSearch.addEventListener('click', () => showSearch(true))
+searchForm.addEventListener('submit', event => {
+  event.preventDefault()
   void runChartSearch()
-  searchInput.focus()
 })
+searchForm.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.isComposing) {
+    event.preventDefault()
+    showSearch(false)
+  }
+})
+searchClear.addEventListener('click', () => showSearch(false))
 function syncBackToTop() {
   backToTopButton.hidden = window.scrollY < window.innerHeight * 0.8
 }

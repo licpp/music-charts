@@ -36,3 +36,21 @@ it('declares every component used when entering and leaving an artist page', asy
   expect(texts).toContain('歌手甲')
   expect(await send({ kind: 'state', value: initial })).toContain(initial.issue + ':chart:artists')
 })
+
+it.each([true, false])('submits only explicit queries (header search %s)', async headerSearch => {
+  const ui = await board('board', { issue: 'test', tab: 'artists', headerSearch })
+  const opened = await ui({ kind: 'open' }) as { batch: { page: string; sequence: number; revision: number; changes: Array<{ kind: string; event?: string; action?: string; value?: { component: string; props: { enterKeyHint?: string } } }> } }
+  const { page, sequence, revision, changes } = opened.batch
+  const input = changes.find(change => change.value?.component === 'Input')
+  expect(input?.value?.props.enterKeyHint).toBe(headerSearch ? 'search' : undefined)
+  const action = (event: string) => changes.find(change => change.kind === 'listen' && change.event === event)?.action
+  await ui({ kind: 'ack', page, sequence, revision })
+  if (headerSearch) expect(action('input')).toBeUndefined()
+  else {
+    for (const value of ['王菲菲', '王菲']) {
+      expect(await ui({ kind: 'event', action: action('input'), revision, value })).toMatchObject({ result: undefined })
+    }
+  }
+  expect(await ui({ kind: 'event', action: action(headerSearch ? 'submit' : 'press'), revision, value: ' 王菲 ' }))
+    .toMatchObject({ result: { action: 'search', payload: { query: '王菲' } } })
+})

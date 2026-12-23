@@ -57,6 +57,7 @@ def refresh(work, target, lexicon, today):
     # A source may correct credits or ranks without changing its issue date.
     signature = {k: [v['issue'], [[r['rank'], r['id'], r['title'], r.get('artists')] for r in v['rows']]]
                  for k, v in selected.items()}
+    signature['searchSchema'] = 3
     signature['portraitSchema'] = 1
     signature['circle'] = [end.isoformat(), [r['id'] for r in snapshot['charts']['korean']['rows']]]
     digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()

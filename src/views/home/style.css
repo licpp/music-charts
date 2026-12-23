@@ -66,7 +66,7 @@ h1, h2, h3, p { margin: 0; }
 
 .masthead {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: .5rem 1rem;
   flex-wrap: wrap;
 }
@@ -89,7 +89,25 @@ h1, h2, h3, p { margin: 0; }
   background: var(--background);
 }
 
+#open-search {
+  margin-inline-start: auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.masthead.searching #week { display: none; }
+@media (max-width: 32rem) {
+  .masthead.searching h1 { display: none; }
+}
+.search-bar > button { flex: none; white-space: nowrap; }
 .search-bar {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: .5rem;

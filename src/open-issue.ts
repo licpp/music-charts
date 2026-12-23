@@ -1,12 +1,8 @@
-// Keep first paint bounded. The feed owns the pending request and will cache
-// a later result for the next opening without changing an active list.
-export async function openingIndex<T>(indexed: Promise<T | undefined>) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([indexed, new Promise<undefined>(resolve => {
-      timer = setTimeout(() => resolve(undefined), 850)
-    })])
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-  }
+// Pin the best local revision immediately. The feed owns the refresh and
+// exposes the newer index through stored() on the next navigation.
+export async function openingIndex<T>(indexed: Promise<T | undefined>, local: T | null, fallback: () => Promise<T | null>) {
+  const refreshed = indexed.then(value => value ?? fallback())
+  if (local == null) return refreshed
+  void refreshed.catch(() => undefined)
+  return local
 }

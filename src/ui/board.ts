@@ -21,6 +21,7 @@ type State = {
   searchTab?: SearchScope
   artistCount?: number
   songCount?: number
+  headerSearch?: boolean
   navigation?: boolean
   artist?: string
   title?: string
@@ -64,20 +65,22 @@ export default defineView<State>((root, initial) => {
       root.replaceChildren(...header, list)
       return
     }
-    const searchBar = element(
-      'Stack',
-      { direction: 'row', gap: 'small' },
-      element('Input', {
-        label: '搜索歌手或上榜歌曲',
-        placeholder: '搜索歌手或上榜歌曲',
-        value: query ?? '',
-        onInput: (value: string) => search(value, searchTab),
-        onSubmit: (value: string) => search(value, searchTab),
-      }),
-      ...(trimmed
-        ? [element('Button', { label: '清空', tone: 'secondary', onPress: () => search('') })]
-        : []),
-    )
+    // Submit-only field. Editing stays local to the host, including IME input.
+    const searchProps = {
+      label: '搜索歌手或上榜歌曲',
+      placeholder: '搜索歌手或上榜歌曲',
+      value: query ?? '',
+      ...(state.headerSearch && { enterKeyHint: 'search' as const }),
+      onSubmit: (value: string) => search(value.trim(), searchTab),
+    }
+    let draft = query ?? ''
+    const searchBar = state.headerSearch
+      ? element('Input', searchProps)
+      : element('Stack', { direction: 'row', gap: 'small' },
+          element('Input', { ...searchProps, onInput: (value: string) => { draft = value } }),
+          element('Button', { label: '搜索', tone: 'secondary', onPress: () => search(draft.trim(), searchTab) }),
+          ...(trimmed ? [element('Button', { label: '清空', tone: 'secondary', onPress: () => search('') })] : []),
+        )
     const tabs = trimmed
       ? [
           element('Tabs', {
@@ -103,7 +106,7 @@ export default defineView<State>((root, initial) => {
     const body = emptySearch
       ? element('Status', {
           state: 'empty',
-          message: activeSearchTab === 'artists' ? '未找到匹配歌手' : '未找到匹配上榜歌曲',
+          message: artistCount === 0 && songCount === 0 ? '本期榜单未收录匹配的歌手或歌曲' : activeSearchTab === 'artists' ? '未找到匹配歌手' : '未找到匹配上榜歌曲',
         })
       : element('TrackList', {
           snapshot: trimmed
@@ -125,7 +128,13 @@ export default defineView<State>((root, initial) => {
               }
             : {}),
         })
-    root.replaceChildren(searchBar, ...tabs, body)
+    root.replaceChildren(searchBar, ...tabs, body,
+      ...(trimmed && artistCount === 0 && songCount === 0 ? [
+        element('Button', { label: '去 B 站搜索', tone: 'secondary', onPress: () => ({
+          action: 'searchVideos', payload: { issue, tab, query: trimmed },
+        }) }),
+      ] : []),
+    )
   }
   update(initial)
   return { update }

@@ -82,11 +82,15 @@ class CircleTests(TestCase):
         attach(snapshot, archive(), {})
         with TemporaryDirectory() as directory:
             target = Path(directory)
+            snapshot['sourceOnly'] = [{'id': 'unclassified', 'title': '新录音', 'rank': 2, 'sourceLabel': '来源榜'}]
             v3 = export(snapshot, target)
+            songs = [row for path in v3['search'] for row in json.loads((target / 'pages' / path).read_text())['songs']]
+            self.assertEqual([r['chartLabel'] for r in songs if r['id'] == 'unclassified'], ['来源榜 #2'])
             v2 = json.loads((target / 'latest-v2.json').read_text())
             legacy = json.loads((target / 'latest.json').read_text())
             self.assertNotIn('cantonese', v3['charts'])
             for previous in (v2, legacy):
+                self.assertNotIn('sourceOnly', previous)
                 self.assertIn('cantonese', previous['charts'])
                 self.assertNotIn(KEY, previous['charts'])
                 self.assertNotIn(KEY, previous['sourceIssues'])

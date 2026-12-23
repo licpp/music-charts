@@ -287,3 +287,27 @@ it('opens without prefetching songs or biographies', async () => {
   expect(top).toHaveBeenCalledTimes(1)
   expect(post).not.toHaveBeenCalled()
 })
+
+it('retries a failed search shard and matches compact or full-width spellings', async () => {
+  const data = structuredClone(seed) as PagedIndex
+  const search = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({
+    artists: [], songs: [{ ...makeRow(0), title: 'Hong Kong (Live)' }],
+  })
+  const source = chartSource({ issue: async () => data, page: async () => [], top: async () => undefined, search })
+  const key = source.remember(data)
+  await expect(source.catalog(key, data)).rejects.toThrow('加载失败')
+  const { songs } = await source.catalog(key, data)
+  const { matchSearchSongs } = await import('../src/content')
+  expect(matchSearchSongs(songs, 'ＨongKong')).toHaveLength(1)
+  expect(matchSearchSongs(songs, '  ')).toHaveLength(0)
+  expect(search).toHaveBeenCalledTimes(2)
+})
+
+it('matches songs across typography and credit order without a title allowlist', async () => {
+  const { matchSearchSongs } = await import('../src/content')
+  const rows = [{ ...makeRow(1), title: 'Ａfter–Glow · 夕暮', artists: [{id: artist, name: 'M. Lee'}] }]
+  for (const query of ['afterglow', 'After Glow', '夕暮 MLee', 'm.lee 夕暮']) {
+    expect(matchSearchSongs(rows, query)).toEqual(rows)
+  }
+  expect(matchSearchSongs(rows, '夕暮 无关歌手')).toEqual([])
+})

@@ -3,7 +3,7 @@ import type { ArtworkRef, Json, Sdk } from '@bilimusic/plugin-sdk'
 import { registerCommands } from 'virtual:bmplugin/commands'
 import { artworkCandidates } from './artwork'
 import { payloadObject, songActions } from './song-actions'
-import { installContent, matchSearchArtists, matchSearchSongs } from './content'
+import { fallbackSearchCatalog, installContent, matchSearchArtists, matchSearchSongs } from './content'
 import { listPlayback } from './list-playback'
 import { decodeCache, encodeCache } from './cache'
 import { downloadLatest } from './feed'
@@ -77,13 +77,7 @@ export function activate(sdk: Sdk): void {
     const indexed = feed.current()
     const [stored, cached] = await Promise.all([feed.stored(), legacyCache()])
     const usable = bestIssue(stored, cached, seed)
-    if (usable) {
-      // Pin one consistent revision per view, but allow a fast online check
-      // to replace the bundled or cached revision before opening the board.
-      void indexed.then(value => { if (!value) void legacyRefresh() })
-      return bestIssue(await openingIndex(indexed), usable)
-    }
-    return await indexed ?? await legacyRefresh()
+    return openingIndex<Issue>(indexed, usable, legacyRefresh)
   }
 
   async function artistTop(data: Issue, artist: string): Promise<ArtistTop | undefined> {
@@ -107,7 +101,7 @@ export function activate(sdk: Sdk): void {
 
   async function searchCatalog(data: Issue): Promise<SearchCatalog> {
     if (!('version' in data)) {
-      return { artists: data.charts.artists?.rows ?? [], songs: [] }
+      return fallbackSearchCatalog(data)
     }
     return feed.searchCatalog(data)
   }

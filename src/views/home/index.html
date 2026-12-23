@@ -12,12 +12,16 @@
         <div class="masthead">
           <h1>音乐榜</h1>
           <p id="week"></p>
+          <button id="open-search" type="button" aria-label="搜索歌手或上榜歌曲" aria-controls="chart-form" aria-expanded="false">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+          </button>
+          <form id="chart-form" class="search-bar" role="search" hidden>
+            <input id="chart-search" type="search" enterkeyhint="search" placeholder="搜索歌手或上榜歌曲" aria-label="搜索歌手或上榜歌曲" />
+            <button type="submit" class="action">搜索</button>
+            <button id="chart-search-clear" type="button" class="action">取消</button>
+          </form>
         </div>
         <div class="sticky-bar">
-          <div class="search-bar">
-            <input id="chart-search" type="search" placeholder="搜索歌手或上榜歌曲" aria-label="搜索歌手或上榜歌曲" />
-            <button id="chart-search-clear" type="button" class="action" hidden>清空</button>
-          </div>
           <nav id="categories" aria-label="榜单分类">
             <div class="category-list"></div>
           </nav>

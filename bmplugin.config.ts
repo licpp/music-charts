@@ -6,7 +6,7 @@ export default defineBmpluginConfig({
   manifest: {
     id: 'licpp.music-charts',
     hostApiVersion: 2,
-    minAppVersion: '0.6.0',
+    minAppVersion: '0.6.4',
     providers: [{ id: 'library', contract: 'bilimusic.content.browse', title: '音乐榜', version: 1 }],
     platforms: ['macos', 'windows', 'linux', 'android', 'ios'],
     permissions: [

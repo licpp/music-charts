@@ -128,7 +128,7 @@ def compact_song_row(row, chart_titles):
     return item
 
 
-def search_parts(target, week, charts):
+def search_parts(target, week, charts, source_only=()):
     artists = [compact_artist_row(row) for row in charts['artists']['rows']]
     songs_by_id = {}
     song_charts = defaultdict(list)
@@ -148,6 +148,12 @@ def search_parts(target, week, charts):
         compact_song_row(row, song_charts[song_id])
         for song_id, row in sorted(songs_by_id.items(), key=lambda pair: (pair[1]['rank'], pair[1]['title']))
     ]
+    for row in source_only:
+        if row['id'] in songs_by_id:
+            continue
+        label = f"{row['sourceLabel']} #{row['rank']}"
+        songs.append(compact_song_row(row, [label]))
+        songs_by_id[row['id']] = row
     files = []
     search_limit = 260 * 1024
     part = {'week': week, 'kind': 'search', 'artists': [], 'songs': []}
@@ -163,6 +169,8 @@ def search_parts(target, week, charts):
             size += item_size
     if part['artists'] or part['songs']:
         files.append(write_part(target, 'pages', part))
+    if len(files) > 16:
+        raise ValueError("search exceeds the client shard limit")
     return files
 
 
@@ -180,8 +188,8 @@ def export_paged(snapshot, target, artist_top=None):
         charts[key] = {**chart, 'rows': rows[:embedded],
                        'count': len(rows), 'pages': pages}
     featured_ids = {row['id'] for row in charts['artists']['rows']}
-    v3_source_charts = {key: chart for key, chart in snapshot['charts'].items() if key != 'cantonese'}
-    v3_search = search_parts(target, week, v3_source_charts)
+    # Search coverage is independent of which categories have visible tabs.
+    v3_search = search_parts(target, week, snapshot['charts'], snapshot.get('sourceOnly', ()))
     indices = {}
     for version in (2, 3):
         excluded = KOREAN if version == 2 else 'cantonese'
@@ -216,6 +224,7 @@ def export(snapshot, target, artist_top=None):
     verify_release(snapshot)
     legacy = {**snapshot, 'charts': {key: chart for key, chart in snapshot['charts'].items() if key != KOREAN},
               'sourceIssues': {key: issue for key, issue in snapshot['sourceIssues'].items() if key != KOREAN}}
+    legacy.pop('sourceOnly', None)
     paths = []
     for part in parts_of(legacy):
         paths.append(write_part(target, 'parts', part))

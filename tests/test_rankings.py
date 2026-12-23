@@ -17,7 +17,7 @@ from scripts.collect_artist_top import fuse_artist
 from scripts.enrich_apple import enrich, resolve_credits, track_page_credits
 from scripts.enrich_musicbrainz import match_recording
 from scripts.generate import public_snapshot
-from scripts.export_feed import artist_paths
+from scripts.export_feed import artist_paths, search_parts
 from scripts.evaluate_artists import compare_weeks
 from chart_data.sources import OFFICIAL_URLS
 
@@ -38,6 +38,20 @@ def source(key, *rows, depth=None, issue='2026-12-11'):
 
 
 class ChartTests(unittest.TestCase):
+    def test_unclassified_hits_remain_searchable_without_affecting_scores(self):
+        frame = source('netease-western', track(title='Hong Kong', language=None))
+        snapshot, audit = build_snapshot([frame], WEEK)
+        self.assertFalse(snapshot['charts']['english']['rows'])
+        self.assertFalse(snapshot['charts']['artists']['rows'])
+        self.assertEqual(len(snapshot['sourceOnly']), 1)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = search_parts(root, snapshot['week'], snapshot['charts'], snapshot['sourceOnly'] * 2)
+            songs = json.loads((root / 'pages' / files[0]).read_text())['songs']
+            self.assertEqual(len(songs), 1)
+            self.assertEqual(songs[0]['title'], 'Hong Kong')
+            self.assertEqual(songs[0]['chartLabel'], SOURCES['netease-western'].label + ' #1')
+
     def test_published_official_issue_stays_in_provider_order_and_out_of_artist_rankings(self):
         for key, size in OFFICIAL.items():
             cover = 'https://charts-static.billboard.com/img/1994/12/track-180x180.jpg'
